@@ -1,0 +1,11 @@
+{
+  "name": "Gipfel King – 3D Snowboard",
+  "short_name": "Gipfel King",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1d5fc4",
+  "theme_color": "#1d5fc4",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
