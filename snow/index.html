@@ -10,6 +10,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="preload" href="fonts/barlow-900.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -56,14 +57,15 @@
 
   <div id="screen-menu" class="screen active">
     <div class="menu">
-      <div class="kicker">3D SNOWBOARD</div>
+      <div class="kicker">FREESTYLE SNOWBOARDING</div>
       <h1>GIPFEL <span>KING</span></h1>
       <p>Eine Abfahrt, acht Kicker, vier Rails, drei Gegner. Wer die meisten Punkte holt, gewinnt.</p>
-      <button id="btn-start" class="big">▶ ABFAHRT STARTEN</button>
+      <button id="btn-start" class="big">ABFAHRT STARTEN</button>
       <div class="row">
         <button id="btn-howto" class="small">Steuerung &amp; Tricks</button>
-        <button id="btn-scores" class="small">🏆 Highscores</button>
-        <button id="btn-sound" class="small">🔊 Sound an</button>
+        <button id="btn-scores" class="small">Highscores</button>
+        <button id="btn-sound" class="small">Sound: An</button>
+        <button id="btn-quality" class="small">Grafik: Auto</button>
       </div>
       <div class="record">Dein Rekord: <b id="menu-best">0</b> <span id="menu-medals"></span></div>
     </div>
@@ -87,7 +89,7 @@
 
   <div id="screen-scores" class="screen">
     <div class="panel narrow">
-      <h2>🏆 Highscores</h2>
+      <h2>Highscores</h2>
       <div id="scores-list"></div>
       <button class="big" data-goto="menu">ZURÜCK</button>
     </div>
@@ -120,6 +122,8 @@
       </div>
     </div>
   </div>
+
+  <div id="loading"><div class="kicker">GIPFEL KING</div><div class="spinner"></div><div>Berg wird aufgebaut …</div></div>
 
   <div id="nogl" class="screen"><div class="panel narrow center"><h2>Kein 3D möglich</h2><p>Dein Browser unterstützt WebGL nicht oder hat es abgeschaltet.</p></div></div>
 

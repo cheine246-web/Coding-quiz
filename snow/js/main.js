@@ -3,6 +3,7 @@
 // =====================================================================
 import { newRider, newInput, stepRider, botInput, trickItems, comboMult, streakMult, predictAir, nextKicker } from './sim.js';
 import { createView } from './render.js';
+import { loadRider } from './gfx/rider.js';
 import { FINISH } from './track.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,7 +22,7 @@ const dotColor = (R) => (R.isPlayer ? '#ff6a00' : BOTS.find((b) => b.name === R.
 
 // ---------- Speicher ----------
 const KEY = 'gipfelking.v1';
-const store = { best: 0, scores: [], name: 'Fahrer', muted: false, seenHint: false };
+const store = { best: 0, scores: [], name: 'Fahrer', muted: false, seenHint: false, quality: 'auto' };
 try { Object.assign(store, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { /* ohne Speicher spielbar */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* voll oder gesperrt */ } };
 
@@ -74,8 +75,14 @@ const sfx = (() => {
 })();
 
 // ---------- Zustand ----------
+// Erst den Ladebildschirm zeigen und die Schrift laden, dann den Berg aufbauen
+await Promise.race([
+  Promise.all([600, 800, 900].map((w) => document.fonts.load('italic ' + w + ' 40px "Barlow Condensed"'))),
+  new Promise((r) => setTimeout(r, 2500)),
+]).catch(() => {});
+await new Promise((r) => setTimeout(r, 60));
 let view;
-try { view = createView($('game')); } catch (e) { $('screen-menu').classList.remove('active'); $('nogl').classList.add('active'); throw e; }
+try { await loadRider(); view = createView($('game'), store.quality, () => { if (store.quality !== 'low') { store.quality = 'low'; save(); location.reload(); } }); } catch (e) { $('loading').remove(); $('screen-menu').classList.remove('active'); $('nogl').classList.add('active'); throw e; }
 const game = { state: 'menu', time: 0, finishT: 0, cheer: 0, autopilot: 0 };
 const input = newInput();
 const botIn = [newInput(), newInput(), newInput()];
@@ -293,8 +300,16 @@ click('btn-menu', toMenu);
 click('btn-pause', pause);
 click('btn-howto', () => show('howto'));
 click('btn-scores', () => { renderScores($('scores-list'), 10); show('scores'); });
-const soundLabel = () => { $('btn-sound').textContent = store.muted ? '🔇 Sound aus' : '🔊 Sound an'; };
+const soundLabel = () => { $('btn-sound').textContent = store.muted ? 'Sound: Aus' : 'Sound: An'; };
 click('btn-sound', () => { store.muted = !store.muted; save(); sfx.mute(store.muted); soundLabel(); });
+const QNAMES = { auto: 'Auto', high: 'Hoch', medium: 'Mittel', low: 'Niedrig' };
+const qualityLabel = () => { $('btn-quality').textContent = 'Grafik: ' + QNAMES[store.quality]; };
+click('btn-quality', () => {
+  const order = Object.keys(QNAMES);
+  store.quality = order[(order.indexOf(store.quality) + 1) % order.length];
+  save(); location.reload();
+});
+qualityLabel();
 document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => show(b.dataset.goto)));
 
 // ---------- Sticks ----------
@@ -421,7 +436,7 @@ function frame(now) {
       sfx.ride(me.done ? 0 : me.v, me.lean, me.mode === 'ground');
     } else sfx.ride(0, 0, false);
   }
-  view.update(riders, game.state === 'paused' ? 0 : dt, game.time, game.cheer, game.state === 'play' && player().done);
+  view.update(riders, game.state === 'paused' ? 0 : dt, game.time, game.cheer, game.state === 'menu' ? 'menu' : game.state === 'over' || (game.state === 'play' && player().done) ? 'finish' : false);
 }
 
 setupRiders(false);
@@ -429,6 +444,8 @@ resize();
 updateMenu();
 soundLabel();
 requestAnimationFrame(frame);
+$('loading').classList.add('done');
+setTimeout(() => $('loading').remove(), 700);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // Debug / Tests

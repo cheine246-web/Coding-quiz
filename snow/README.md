@@ -15,7 +15,16 @@ Lokal braucht es einen Webserver (ES-Module), z. B. `npx http-server .`
 |---|---|
 | `js/track.js` | Die Map: Gefälle, Kicker, Rails (nur Zahlen, leicht zu ändern) |
 | `js/sim.js` | Physik, Tricks, Punkte, Bots – ohne Grafik, in Node testbar |
-| `js/render.js` | 3D-Szene, Fahrer, Kamera, Schnee |
+| `js/render.js` | Szene, Kamera, Qualitätsstufen |
+| `js/gfx/` | Himmel und Berge, Schnee-Shader, Wald und Park, Fahrer, Effekte, Nachbearbeitung |
 | `js/main.js` | Ablauf, Sticks, HUD, Sound, Highscores |
+| `models/` | Fahrer-Modell, erzeugt von `tools/build_rider.py` |
 
+Grafikqualität: im Menü umschaltbar. „Auto“ senkt bei Ruckeln selbst die Auflösung.
 Nach Änderungen an Dateien, die offline gecacht werden, in `sw.js` die Cache-Version erhöhen.
+
+## Herkunft
+
+- Körper, Kleidung, Gesichter: [MakeHuman](http://www.makehumancommunity.org), CC0 (`models/LICENSE.txt`), umgebaut und umgefärbt
+- 3D-Bibliothek: Three.js, MIT (`vendor/three.LICENSE`)
+- Schrift: Barlow Condensed, OFL (`fonts/LICENSE`)
