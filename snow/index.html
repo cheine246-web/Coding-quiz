@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d5fc4" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Gipfel King – 3D Snowboard</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="preload" href="fonts/barlow-900.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <div class="hud-left">
+      <div class="label">SCORE</div>
+      <div id="score">0</div>
+      <div class="sub">BEST <span id="best">0</span></div>
+      <div id="goal"></div>
+    </div>
+    <div class="hud-center">
+      <div id="progress"><i id="bar"></i></div>
+      <div id="speed">0 km/h</div>
+      <div id="streak"></div>
+    </div>
+    <div class="hud-right">
+      <button id="btn-pause" aria-label="Pause">❚❚</button>
+      <div id="board"></div>
+    </div>
+  </div>
+  <div id="combo"></div>
+  <div id="popups"></div>
+  <div id="warn" class="hidden">LOSLASSEN!</div>
+  <div id="cue" class="hidden">▲ SPRING!</div>
+  <div id="banner" class="hidden"></div>
+  <div id="hint" class="hidden"></div>
+
+  <div id="controls" class="hidden">
+    <div id="zone-l" class="zone"></div>
+    <div id="zone-r" class="zone"></div>
+    <div id="stick-l" class="stick">
+      <div class="knob"></div>
+      <span class="lbl up">▲ SPRUNG</span><span class="lbl down">BREMSE</span>
+      <span class="lbl left">◀</span><span class="lbl right">▶</span>
+    </div>
+    <div id="stick-r" class="stick">
+      <div class="knob"></div>
+      <span class="lbl up" data-g="method">METHOD</span><span class="lbl right" data-g="indy">INDY</span>
+      <span class="lbl down" data-g="tail">TAIL</span><span class="lbl left" data-g="melon">MELON</span>
+    </div>
+  </div>
+
+  <div id="screen-menu" class="screen active">
+    <div class="menu">
+      <div class="kicker">FREESTYLE SNOWBOARDING</div>
+      <h1>GIPFEL <span>KING</span></h1>
+      <p>Eine Abfahrt, acht Kicker, vier Rails, drei Gegner. Wer die meisten Punkte holt, gewinnt.</p>
+      <button id="btn-start" class="big">ABFAHRT STARTEN</button>
+      <div class="row">
+        <button id="btn-howto" class="small">Steuerung &amp; Tricks</button>
+        <button id="btn-scores" class="small">Highscores</button>
+        <button id="btn-sound" class="small">Sound: An</button>
+        <button id="btn-quality" class="small">Grafik: Auto</button>
+      </div>
+      <div class="record">Dein Rekord: <b id="menu-best">0</b> <span id="menu-medals"></span></div>
+    </div>
+  </div>
+
+  <div id="screen-howto" class="screen">
+    <div class="panel">
+      <h2>Steuerung &amp; Tricks</h2>
+      <ul>
+        <li><b>Linker Stick</b>: ← → lenken, ↓ bremsen, <b>↑ springen</b>.</li>
+        <li><b>An jedem Kicker</b> kurz vor der blauen Kante ↑ drücken. Knapp davor = <b>Perfect Pop</b> (+100, höher).</li>
+        <li><b>In der Luft</b>: ← → drehen (180 bis 1080), Stick erst loslassen und dann ↓ für Backflip oder ↑ für Frontflip.</li>
+        <li><b>Rechter Stick</b> = Grab halten: ↑ Method (500) · ↓ Tail (350) · ← Melon (250) · → Indy (150). <u>Vor der Landung loslassen!</u></li>
+        <li><b>Rails</b>: drauffahren oder draufspringen (+200). Stick zur Seite = Boardslide, ↑ = abspringen.</li>
+        <li>Mehrere Tricks in einem Sprung = <b>Combo</b>. Gerade landen baut den <b>Streak</b> auf.</li>
+      </ul>
+      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste springen · I J K L Grabs · P Pause</p>
+      <button class="big" data-goto="menu">OK</button>
+    </div>
+  </div>
+
+  <div id="screen-scores" class="screen">
+    <div class="panel narrow">
+      <h2>Highscores</h2>
+      <div id="scores-list"></div>
+      <button class="big" data-goto="menu">ZURÜCK</button>
+    </div>
+  </div>
+
+  <div id="screen-pause" class="screen">
+    <div class="panel narrow center">
+      <h2>Pause</h2>
+      <button id="btn-resume" class="big">▶ WEITER</button>
+      <div class="row"><button id="btn-restart" class="small">↺ Neustart</button><button id="btn-quit" class="small">Menü</button></div>
+    </div>
+  </div>
+
+  <div id="screen-over" class="screen">
+    <div class="panel over">
+      <div class="col center">
+        <div id="over-badge" class="badge hidden"></div>
+        <h2 id="over-title"></h2>
+        <div id="over-score">0</div>
+        <div id="over-medals"></div>
+        <div id="over-stats"></div>
+        <button id="btn-retry" class="big">↺ NOCHMAL</button>
+        <div class="row"><button id="btn-menu" class="small">Menü</button></div>
+      </div>
+      <div class="col">
+        <h3>Rennergebnis</h3>
+        <div id="over-race"></div>
+        <h3>Deine Top 5 · Namen antippen</h3>
+        <div id="over-table"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="loading"><div class="kicker">GIPFEL KING</div><div class="spinner"></div><div>Berg wird aufgebaut …</div></div>
+
+  <div id="nogl" class="screen"><div class="panel narrow center"><h2>Kein 3D möglich</h2><p>Dein Browser unterstützt WebGL nicht oder hat es abgeschaltet.</p></div></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

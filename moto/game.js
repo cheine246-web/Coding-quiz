@@ -8,7 +8,7 @@
 // ===================================================================
 // Konstanten
 // ===================================================================
-const GRAV = 600;            // px/s²
+const GRAV = 450;            // px/s²
 const WB = 84;               // Radstand
 const RW = 20;               // Radradius
 const STEP = 8;              // Terrain-Auflösung (px)
@@ -19,8 +19,6 @@ const TAU = Math.PI * 2;
 const CRASH_ANGLE = 0.95;    // rad Abweichung zur Landeschräge => Crash
 const PERFECT_ANGLE = 0.30;
 const SLOPPY_ANGLE = 0.62;
-const BIOME_LEN = 14000;
-const BIOME_BLEND = 3200;
 
 const TRICKS = {
   cancan:   { name: 'Can-Can',     pts: 150 },
@@ -64,7 +62,7 @@ const mixc = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], 
 // Speicher (Highscores)
 // ===================================================================
 const store = {
-  data: { best: 0, scores: [], muted: false, name: 'Fahrer', seenHint: false },
+  data: { tracks: {}, muted: false, name: 'Fahrer', seenHint: false, lastTrack: 'arena' },
   load() {
     try {
       const d = JSON.parse(localStorage.getItem(STORE_KEY));
@@ -74,6 +72,10 @@ const store = {
   save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.data)); } catch (e) { /* ignore */ }
   },
+};
+store.trackRec = function (id) {
+  if (!this.data.tracks[id]) this.data.tracks[id] = { best: 0, scores: [] };
+  return this.data.tracks[id];
 };
 store.load();
 
@@ -164,6 +166,8 @@ const sfx = (() => {
       tone(60, 0.7, 'sine', 0.3, -30, 0.05);
     },
     over() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.28, 'triangle', 0.2, 0, i * 0.2)); },
+    pop(perfect) { tone(perfect ? 520 : 380, 0.09, 'square', 0.12, perfect ? 600 : 200); if (perfect) tone(1040, 0.12, 'triangle', 0.12, 0, 0.06); },
+    crowd() { noise(0.9, 0.16, 1800); noise(0.5, 0.1, 3200, 0.1); },
     record() { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, 0.14, 'square', 0.1, 0, i * 0.09)); },
   };
 })();
@@ -172,42 +176,56 @@ const sfx = (() => {
 // Paletten / Biome
 // ===================================================================
 const BIOMES = [
-  { name: 'Sunset Valley', skyTop: [40, 22, 96], skyMid: [222, 70, 120], skyBot: [255, 176, 72], sun: [255, 226, 130], sunY: 0.5, stars: 0,
+  { name: 'Abend-Arena', skyTop: [40, 22, 96], skyMid: [222, 70, 120], skyBot: [255, 176, 72], sun: [255, 226, 130], sunY: 0.5, stars: 0,
     m1: [140, 58, 130], m2: [98, 40, 110], m3: [62, 28, 84], edge: [255, 184, 80], dirtTop: [190, 104, 54], dirtBot: [80, 38, 38], cloud: [255, 160, 150], tree: [60, 30, 70] },
-  { name: 'Desert Noon', skyTop: [34, 124, 232], skyMid: [110, 180, 250], skyBot: [206, 232, 255], sun: [255, 252, 214], sunY: 0.2, stars: 0,
+  { name: 'Tages-Arena', skyTop: [34, 124, 232], skyMid: [110, 180, 250], skyBot: [206, 232, 255], sun: [255, 252, 214], sunY: 0.2, stars: 0,
     m1: [214, 170, 140], m2: [186, 134, 104], m3: [152, 100, 80], edge: [246, 216, 134], dirtTop: [220, 154, 88], dirtBot: [132, 82, 50], cloud: [255, 255, 255], tree: [70, 130, 70] },
-  { name: 'Neon Night', skyTop: [6, 6, 30], skyMid: [30, 16, 80], skyBot: [118, 36, 134], sun: [225, 232, 255], sunY: 0.24, stars: 1,
+  { name: 'Nacht-Stadion', skyTop: [6, 6, 30], skyMid: [30, 16, 80], skyBot: [118, 36, 134], sun: [225, 232, 255], sunY: 0.24, stars: 1,
     m1: [52, 38, 106], m2: [34, 26, 78], m3: [20, 16, 54], edge: [0, 236, 206], dirtTop: [76, 50, 106], dirtBot: [26, 16, 46], cloud: [90, 70, 150], tree: [14, 10, 36] },
   { name: 'Jungle Dawn', skyTop: [24, 90, 120], skyMid: [140, 190, 170], skyBot: [255, 226, 160], sun: [255, 240, 190], sunY: 0.44, stars: 0,
     m1: [84, 150, 126], m2: [48, 116, 96], m3: [26, 82, 66], edge: [120, 214, 90], dirtTop: [132, 86, 52], dirtBot: [58, 34, 28], cloud: [255, 246, 220], tree: [28, 100, 56] },
 ];
 const pal = { idx: 0 };
 
-function updatePalette(x) {
-  if (!isFinite(x)) x = 0;
-  const f = Math.max(0, x) / BIOME_LEN;
-  const i = Math.floor(f);
-  const frac = f - i;
-  const bs = 1 - BIOME_BLEND / BIOME_LEN;
-  let t = frac < bs ? 0 : (frac - bs) / (1 - bs);
-  t = t * t * (3 - 2 * t);
-  const A = BIOMES[i % BIOMES.length], B = BIOMES[(i + 1) % BIOMES.length];
-  for (const k in A) {
-    if (k === 'name') continue;
-    pal[k] = Array.isArray(A[k]) ? mixc(A[k], B[k], t) : lerp(A[k], B[k], t);
-  }
-  pal.idx = t > 0.5 ? (i + 1) % BIOMES.length : i % BIOMES.length;
-  pal.name = BIOMES[pal.idx].name;
+// Jede Strecke hat ein festes Stadion-Thema (kein Überblenden mehr)
+function updatePalette() {
+  const idx = T.def ? T.def.theme : 1;
+  const th = BIOMES[idx];
+  for (const k in th) if (k !== 'name') pal[k] = th[k];
+  pal.idx = idx;
+  pal.name = th.name;
 }
 
-updatePalette(0);
+// ===================================================================
+// Strecken (Stadien) – jede Strecke ist fest und endet im Ziel
+// ===================================================================
+const START_X = 1000;   // Ende der Startgerade
+// Medaillen als Anteil am Profi-Richtwert `ref` (Punkte, die der Test-Bot mit Tricks+Flips erreicht;
+// neu messen mit `node moto/tools/calibrate.js`, wenn sich Strecke oder Physik ändern)
+const MEDAL_FRAC = { bronze: 0.25, silver: 0.55, gold: 0.9 };
+const TRACKS = [
+  { id: 'arena', name: 'Warm-up Arena', blurb: 'Weite, freundliche Rampen – zum Einfahren und Tricks üben.',
+    theme: 1, seed: 7, jumps: 14, h0: 90, h1: 170, mega: 240, v0: 480, v1: 540, doubleP: 0.15, rollerP: 0.3, stars: 1, ref: 47000 },
+  { id: 'sunset', name: 'Sunset Stadium', blurb: 'Höhere Sprünge, Doubles und Whoops im Abendlicht.',
+    theme: 0, seed: 21, jumps: 18, h0: 120, h1: 230, mega: 320, v0: 520, v1: 600, doubleP: 0.3, rollerP: 0.3, stars: 2, ref: 116000 },
+  { id: 'dome', name: 'Night Dome', blurb: 'Riesen-Rampen unter Flutlicht. Nur für echte Könige.',
+    theme: 2, seed: 99, jumps: 24, h0: 150, h1: 300, mega: 420, v0: 560, v1: 660, doubleP: 0.4, rollerP: 0.25, stars: 3, ref: 270000 },
+];
 
-// ===================================================================
-// Terrain
-// ===================================================================
-const T = { h: [0], jumps: [] };
-const progress = (x) => clamp(x / 60000, 0, 1);
-const speedTarget = (x) => 500 + 190 * progress(x);
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const T = { h: [0], jumps: [], def: null, finishX: 1e9, par: 0, medals: { bronze: 0, silver: 0, gold: 0 } };
+const speedTarget = (x) => {
+  if (!T.def) return 500;
+  return lerp(T.def.v0, T.def.v1, clamp((x - START_X) / Math.max(1, T.finishX - START_X), 0, 1));
+};
 
 function pushY(y) { T.h.push(y); }
 function pushFlat(len) {
@@ -234,40 +252,61 @@ function pushJump(H, ang, v) {
   const downLen = clamp(vx * tAir / f, 280, 1500);
   const m = Math.round(downLen / STEP);
   for (let k = 1; k <= m; k++) pushY(-H * (1 - (0.5 - 0.5 * Math.cos(Math.PI * k / m))));
-  T.jumps.push({ x: lipX, y: -H, h: H, start: startX });
+  T.jumps.push({ x: lipX, y: -H, h: H, start: startX, air: tAir, v });
 }
-function genPiece() {
-  const x = (T.h.length - 1) * STEP;
-  const p = progress(x);
-  const r = Math.random();
-  if (r < 0.2) {
-    pushRollers(Math.floor(rand(3, 6)), rand(9, 22), rand(100, 150));
-  } else if (r < 0.28) {
-    pushFlat(rand(500, 800));
-  } else {
-    let H = lerp(95, 270, Math.pow(p, 0.8)) * rand(0.85, 1.15);
-    if (Math.random() < 0.1 + 0.15 * p) H *= 1.25;
-    const ang = rand(0.68, 0.88) + 0.1 * p;
-    pushJump(H, ang, speedTarget(x));
-    if (Math.random() < 0.2 + 0.3 * p) {
-      pushFlat(rand(200, 280));
-      pushJump(H * rand(0.65, 1), rand(0.68, 0.88), speedTarget(x));
+
+function buildTrack(def) {
+  const rng = mulberry32(def.seed);
+  const r = (a, b) => a + rng() * (b - a);
+  T.h = [0]; T.jumps = []; T.def = def; T.finishX = 1e9;
+  pushFlat(START_X);
+  for (let i = 0; i < def.jumps; i++) {
+    const f = def.jumps > 1 ? i / (def.jumps - 1) : 0;
+    const v = lerp(def.v0, def.v1, f);
+    if (i > 0 && rng() < def.rollerP) {
+      pushRollers(Math.floor(r(3, 6)), r(9, 20), r(100, 150));
+      pushFlat(r(260, 360));
     }
+    const last = i === def.jumps - 1;
+    const H = last ? def.mega : lerp(def.h0, def.h1, f) * r(0.9, 1.1);
+    pushJump(H, last ? 0.9 : r(0.72, 0.86), v);
+    if (!last && rng() < def.doubleP) {
+      pushFlat(r(210, 270));
+      pushJump(H * r(0.85, 1), r(0.72, 0.86), v);
+    }
+    pushFlat(r(320, 460));
   }
-  pushFlat(rand(300, 460));
+  pushFlat(500);
+  T.finishX = (T.h.length - 1) * STEP;
+  pushFlat(1000);   // Auslauf hinter dem Ziel
+  T.par = def.ref;
+  T.medals = {
+    bronze: Math.round(def.ref * MEDAL_FRAC.bronze / 50) * 50,
+    silver: Math.round(def.ref * MEDAL_FRAC.silver / 50) * 50,
+    gold: Math.round(def.ref * MEDAL_FRAC.gold / 50) * 50,
+  };
 }
-function resetTerrain() {
-  T.h = [0];
-  T.jumps = [];
-  pushFlat(1000);
-  // Start-Sprung: klein und gnädig
-  pushJump(90, 0.78, speedTarget(0));
-  pushFlat(380);
+function trackById(id) { return TRACKS.find((t) => t.id === id) || TRACKS[0]; }
+// Medaillen-Schwellen auch für Strecken, die gerade nicht geladen sind (Strecken-Auswahl)
+const trackCache = {};
+function trackInfo(def) {
+  if (!trackCache[def.id]) {
+    const keep = { h: T.h, jumps: T.jumps, def: T.def, finishX: T.finishX, par: T.par, medals: T.medals };
+    buildTrack(def);
+    trackCache[def.id] = { par: T.par, medals: T.medals, jumps: T.jumps.length, length: T.finishX };
+    Object.assign(T, keep);
+  }
+  return trackCache[def.id];
 }
+function medalFor(score, def) {
+  const m = trackInfo(def).medals;
+  return score >= m.gold ? 3 : score >= m.silver ? 2 : score >= m.bronze ? 1 : 0;
+}
+
 function terrainY(x) {
   if (x <= 0) return 0;
   const f = x / STEP, i = f | 0;
-  while (T.h.length <= i + 2) genPiece();
+  if (i + 1 >= T.h.length) return 0;
   const t = f - i;
   return T.h[i] * (1 - t) + T.h[i + 1] * t;
 }
@@ -276,41 +315,74 @@ function slopeAt(x) { return (terrainY(x + 3) - terrainY(x - 3)) / 6; }
 // ===================================================================
 // Spielzustand
 // ===================================================================
-const input = { back: false, fwd: false, cancan: false, superman: false, nacnac: false, cliff: false };
-const ai = { back: false, fwd: false, cancan: false, superman: false, nacnac: false, cliff: false, plan: null };
-let trickOrder = [];
+// Eingabe eines Fahrers: lean = -1 (hinten) .. +1 (vorn), jumpPress = Absprung-Flanke,
+// Tricks als Flags + Reihenfolge (zuletzt gedrückt gewinnt)
+function newInput() {
+  return { lean: 0, jumpPress: false, cancan: false, superman: false, nacnac: false, cliff: false, order: [] };
+}
+const input = newInput();   // Spieler (Sticks / Tastatur)
+const IDLE = newInput();
 
 const game = {
   state: 'menu',      // menu | play | paused | over
   demo: true,
-  score: 0, dispScore: 0, lives: LIVES, streak: 0,
+  autopilot: 0,       // >0: Spieler wird vom Bot gesteuert (Tests / Kalibrierung)
+  dispScore: 0,
   time: 0, timeScale: 1, slowT: 0,
-  stats: null,
   shake: 0, flash: 0,
   newRecord: false,
   runEntry: null,
+  trackId: 'arena', demoIdx: 0,
+  finishing: false, finishT: 0, cheer: 0, ffwd: false,
 };
 
-const bike = {};
 function newStats() {
-  return { bestCombo: 0, maxAir: 0, flips: 0, tricks: 0, jumps: 0, perfect: 0, wheelie: 0, dist: 0 };
+  return { bestCombo: 0, maxAir: 0, flips: 0, tricks: 0, jumps: 0, perfect: 0, wheelie: 0, dist: 0, pops: 0 };
 }
 
-function placeBike(x) {
-  Object.assign(bike, {
+// Farben je Fahrer (Spieler + Bots)
+const PLAYER_COLORS = { bike: '#ff6a00', jersey: '#2a7bff', jerseyFar: '#1b46a8', fore: '#1c5fe0', foreFar: '#16358a', stripe: '#ff2e93', num: '7' };
+const BOT_DEFS = [
+  { name: 'Max',  colors: { bike: '#e8272f', jersey: '#ffd23f', jerseyFar: '#b8941c', fore: '#f2b705', foreFar: '#9c7a10', stripe: '#e8272f', num: '23' } },
+  { name: 'Lena', colors: { bike: '#22c55e', jersey: '#a855f7', jerseyFar: '#6d28d9', fore: '#9333ea', foreFar: '#5b21b6', stripe: '#22c55e', num: '11' } },
+  { name: 'Kai',  colors: { bike: '#0ea5e9', jersey: '#f43f5e', jerseyFar: '#9f1239', fore: '#e11d48', foreFar: '#881337', stripe: '#0ea5e9', num: '42' } },
+];
+const BOT_SKILL = { 1: [0.4, 0.55, 0.7], 2: [0.55, 0.7, 0.85], 3: [0.65, 0.8, 0.95] };
+
+function newRider(o) {
+  return Object.assign({
+    name: 'Du', isPlayer: false, skill: 0.75, colors: PLAYER_COLORS, b: {}, input: newInput(),
+    score: 0, streak: 0, lives: LIVES, stats: newStats(), done: false, out: false, bonus: 0,
+    plan: null, popFor: null, popAt: 0, lastLand: null, speedK: 1, predT: 0,
+  }, o);
+}
+function resetRider(R) {
+  Object.assign(R, { score: 0, streak: 0, lives: LIVES, stats: newStats(), done: false, out: false, bonus: 0, plan: null, popFor: null, lastLand: null, predT: 0 });
+}
+const player = newRider({ isPlayer: true, name: 'Du', input });
+const bike = player.b;          // Spieler-Bike (Kamera, HUD)
+let riders = [player];
+// game.score usw. zeigen auf den Spieler (HUD- und Ergebnis-Code bleibt lesbar)
+for (const k of ['score', 'streak', 'lives', 'stats']) {
+  Object.defineProperty(game, k, { get: () => player[k], set: (v) => { player[k] = v; }, enumerable: true });
+}
+const isFx = (R) => R.isPlayer && !game.demo && !game.ffwd;   // Effekte/Sound nur für den echten Spieler
+
+function placeBike(b, x, speedK = 1) {
+  Object.assign(b, {
     mode: 'ground', px: x, x, y: 0, vx: 0, vy: 0, a: 0, w: 0,
-    s: speedTarget(x) * 0.8, pitch: 0, pitchVel: 0, gAngle: 0, holdBack: 0,
+    s: speedTarget(x) * 0.8 * speedK, pitch: 0, pitchVel: 0, gAngle: 0, holdBack: 0,
     rot: 0, airT: 0, takeoffA: 0, wheelRot: 0, wheelW: 0, sus: 0, susVel: 0,
-    groundT: 0.3, wheelieT: 0, dustT: 0, lean: 0,
+    groundT: 0.3, wheelieT: 0, dustT: 0, lean: 0, lipA: 0, popT: 0, popWarned: false,
     tw: { cancan: 0, superman: 0, nacnac: 0, cliff: 0 },
     th: { cancan: 0, superman: 0, nacnac: 0, cliff: 0 },
     pred: { t: 0, x, slope: 0 }, crash: null, crashT: 0, flicker: 0,
   });
-  solveGround(bike);
-  const ang = Math.atan(slopeAt(bike.px));
-  bike.vx = Math.cos(ang) * bike.s;
-  bike.vy = Math.sin(ang) * bike.s;
-  bike.mvx = bike.vx; bike.mvy = bike.vy;
+  solveGround(b);
+  const ang = Math.atan(slopeAt(b.px));
+  b.vx = Math.cos(ang) * b.s;
+  b.vy = Math.sin(ang) * b.s;
+  b.mvx = b.vx; b.mvy = b.vy;
 }
 
 function findSafeSpot(fromX) {
@@ -322,6 +394,11 @@ function findSafeSpot(fromX) {
     if (ok) return x;
   }
   return fromX;
+}
+// Nächste Sprungkante vor x (oder die, auf deren Rampe wir gerade sind)
+function nextLip(x) {
+  for (const j of T.jumps) if (j.x >= x - 4) return j;
+  return null;
 }
 
 // ----------------------------------------------------------------------
@@ -399,8 +476,8 @@ function emitSparks(x, y, n) {
     emit({ type: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, g: 800, drag: 0.5, life: rand(0.25, 0.7), max: 0.7, size: rand(1.5, 2.6), color: Math.random() < 0.5 ? '#ffd23f' : '#ff7a1a' });
   }
 }
-function popup(text, color, size, x, y, delay = 0) {
-  popups.push({ text, color, size, x, y, life: 1.6 + delay, max: 1.6, delay, vy: -46 });
+function popup(text, color, size, x, y, delay = 0, ghost = false) {
+  popups.push({ text, color, size, x, y, life: 1.6 + delay, max: 1.6, delay, vy: -46, ghost });
 }
 function updateParticles(dt) {
   for (let i = parts.length - 1; i >= 0; i--) {
@@ -431,11 +508,11 @@ function updateParticles(dt) {
 const POSE_KEYS = ['hipx', 'hipy', 'shx', 'shy', 'hnx', 'hny', 'hfx', 'hfy', 'fnx', 'fny', 'ffx', 'ffy', 'knx', 'kny', 'enx', 'eny'];
 const mkPose = (a) => Object.fromEntries(POSE_KEYS.map((k, i) => [k, a[i]]));
 const POSES = {
-  neutral:  mkPose([-14, -38,   0, -68,   19, -52,   19, -52,   -2, -10,   -3, -10,   1, 0,   0, -1]),
-  superman: mkPose([-42, -46, -14, -62,   20, -51,   20, -51,  -96, -54,  -94, -48,   0, 1,   0, -1]),
-  cancan:   mkPose([-14, -38,   2, -66,   19, -52,   19, -52,   16, -66,   -3, -10,   0.4, -1,   0, -1]),
-  nacnac:   mkPose([-12, -38,   8, -64,   19, -52,   19, -52,  -62, -58,   -3, -10,   -0.3, -1,   0, -1]),
-  cliff:    mkPose([-24, -36, -18, -66,   20, -52,   20, -52,   18, -62,   20, -57,   1, -0.3,   0, -1]),
+  neutral:  mkPose([-15, -38,  -3, -67,   17, -56,   17, -56,   -2, -10,   -3, -10,   1, 0,   -0.5, 1]),
+  superman: mkPose([-42, -46, -10, -62,   17, -56,   17, -56,  -96, -54,  -94, -48,   0, 1,   -0.5, 1]),
+  cancan:   mkPose([-15, -38,   0, -66,   17, -56,   17, -56,   16, -66,   -3, -10,   0.4, -1,   -0.5, 1]),
+  nacnac:   mkPose([-13, -38,   2, -65,   17, -56,   17, -56,  -62, -58,   -3, -10,   -0.3, -1,   -0.5, 1]),
+  cliff:    mkPose([-24, -36, -12, -66,   17, -56,   17, -56,   18, -62,   20, -57,   1, -0.3,   -0.5, 1]),
 };
 function computePose(tw, lean) {
   let sum = 0;
@@ -468,16 +545,19 @@ function ik(ax, ay, tx, ty, l1, l2, hx, hy) {
 }
 function solvePose(P, sy) {
   const hip = [P.hipx, P.hipy + sy], sh = [P.shx, P.shy + sy];
-  const legN = ik(hip[0], hip[1], P.fnx, P.fny + sy * 0.5, 24, 26, P.knx, P.kny);
-  const legF = ik(hip[0], hip[1], P.ffx, P.ffy + sy * 0.5, 24, 26, P.knx, P.kny);
-  const armN = ik(sh[0], sh[1], P.hnx, P.hny + sy, 20, 20, P.enx, P.eny);
-  const armF = ik(sh[0], sh[1], P.hfx, P.hfy + sy, 20, 20, P.enx, P.eny);
   const tl = Math.hypot(sh[0] - hip[0], sh[1] - hip[1]) || 1;
   const tx = (sh[0] - hip[0]) / tl, ty = (sh[1] - hip[1]) / tl;
-  const head = [sh[0] + tx * 13 + 3, sh[1] + ty * 13 - 1];
-  return { hip, sh, head, legN, legF, armN, armF, tilt: Math.atan2(tx, -ty) };
+  // Arm-Ansatz etwas unterhalb des Torso-Endes, damit der Helm den Arm nicht verdeckt
+  const root = [sh[0] - tx * 6, sh[1] - ty * 6];
+  const legN = ik(hip[0], hip[1], P.fnx, P.fny + sy * 0.5, 24, 26, P.knx, P.kny);
+  const legF = ik(hip[0], hip[1], P.ffx, P.ffy + sy * 0.5, 24, 26, P.knx, P.kny);
+  const armN = ik(root[0], root[1], P.hnx, P.hny + sy, 17, 18, P.enx, P.eny);
+  const armF = ik(root[0], root[1], P.hfx, P.hfy + sy, 17, 18, P.enx, P.eny);
+  const head = [sh[0] + tx * 15 + 4, sh[1] + ty * 15 - 1];
+  return { hip, sh, root, head, legN, legF, armN, armF, tilt: Math.atan2(tx, -ty) };
 }
 
+let CUR = null;   // Farbsatz des gerade gezeichneten Fahrers (siehe drawBike)
 const COL = {
   bike: '#ff6a00', bikeDark: '#c24300', black: '#14141c', metal: '#c8ccd6', gold: '#e0ac3a',
   jersey: '#2a7bff', jerseyDark: '#1a4fbd', pants: '#17171f', boot: '#eceef4', glove: '#ffd23f',
@@ -505,12 +585,32 @@ function drawLeg(c, hip, leg, far) {
   }
 }
 function drawArm(c, sh, arm, far) {
-  limb(c, [sh, arm.k, arm.e], 8, far ? COL.jerseyDark : COL.jersey);
-  c.fillStyle = COL.outline; c.beginPath(); c.arc(arm.e[0], arm.e[1], 6.2, 0, TAU); c.fill();
-  c.fillStyle = COL.glove; c.beginPath(); c.arc(arm.e[0], arm.e[1], 4.6, 0, TAU); c.fill();
+  const up = far ? CUR.jerseyFar : CUR.jersey, fo = far ? CUR.foreFar : CUR.fore;
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  // Kontur beider Segmente zuerst, damit sich am Ellbogen keine Linien kreuzen
+  c.strokeStyle = COL.outline;
+  c.lineWidth = 14; c.beginPath(); c.moveTo(sh[0], sh[1]); c.lineTo(arm.k[0], arm.k[1]); c.stroke();
+  c.lineWidth = 12.5; c.beginPath(); c.moveTo(arm.k[0], arm.k[1]); c.lineTo(arm.e[0], arm.e[1]); c.stroke();
+  c.strokeStyle = up; c.lineWidth = 10;
+  c.beginPath(); c.moveTo(sh[0], sh[1]); c.lineTo(arm.k[0], arm.k[1]); c.stroke();
+  c.strokeStyle = fo; c.lineWidth = 8.5;
+  c.beginPath(); c.moveTo(arm.k[0], arm.k[1]); c.lineTo(arm.e[0], arm.e[1]); c.stroke();
+  if (!far) { // helle Naht am Oberarm + Ellbogenschuetzer
+    c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(sh[0], sh[1]); c.lineTo((sh[0] + arm.k[0]) / 2, (sh[1] + arm.k[1]) / 2); c.stroke();
+  }
+  c.fillStyle = far ? '#14141c' : '#262633';
+  c.beginPath(); c.arc(arm.k[0], arm.k[1], 4.8, 0, TAU); c.fill();
+  // Handschuh: Manschette + Faust um den Griff
+  const ang = Math.atan2(arm.e[1] - arm.k[1], arm.e[0] - arm.k[0]);
+  c.save(); c.translate(arm.e[0], arm.e[1]); c.rotate(ang);
+  c.fillStyle = COL.outline; c.beginPath(); c.ellipse(1, 0, 8, 6.4, 0, 0, TAU); c.fill();
+  c.fillStyle = far ? '#c9a52a' : COL.glove; c.beginPath(); c.ellipse(1.5, 0, 6.6, 5, 0, 0, TAU); c.fill();
+  c.fillStyle = '#ffffff'; c.fillRect(-6, -4.6, 3, 9.2); // Manschette
+  c.restore();
 }
 function drawTorso(c, J) {
-  limb(c, [J.hip, J.sh], 15, COL.jersey);
+  limb(c, [J.hip, J.sh], 15, CUR.jersey);
   // Streifen
   c.lineCap = 'round';
   c.strokeStyle = '#ffffff'; c.lineWidth = 3;
@@ -519,8 +619,9 @@ function drawTorso(c, J) {
   c.beginPath();
   c.moveTo(mx - uy / ul * 5, my + ux / ul * 5); c.lineTo(mx + uy / ul * 5, my - ux / ul * 5);
   c.stroke();
-  // Hüfte
+  // Hüfte + Schulter
   c.fillStyle = COL.pants; c.beginPath(); c.arc(J.hip[0], J.hip[1], 8, 0, TAU); c.fill();
+  c.fillStyle = CUR.jersey; c.beginPath(); c.arc(J.sh[0], J.sh[1], 7.5, 0, TAU); c.fill();
 }
 function drawHelmet(c, J) {
   c.save();
@@ -530,7 +631,7 @@ function drawHelmet(c, J) {
   c.fillStyle = COL.outline; c.beginPath(); c.arc(0, 0, 12.8, 0, TAU); c.fill();
   c.fillStyle = COL.helmet; c.beginPath(); c.arc(0, 0, 11, 0, TAU); c.fill();
   // Streifen
-  c.strokeStyle = COL.stripe; c.lineWidth = 3.4;
+  c.strokeStyle = CUR.stripe; c.lineWidth = 3.4;
   c.beginPath(); c.arc(0, 0, 8.4, Math.PI * 1.05, Math.PI * 1.75); c.stroke();
   // Kinnbügel
   c.fillStyle = COL.outline;
@@ -546,7 +647,7 @@ function drawHelmet(c, J) {
   c.beginPath(); c.roundRect ? c.roundRect(3, -5, 10, 6.4, 2) : c.rect(3, -5, 10, 6.4); c.fill();
   c.fillStyle = 'rgba(255,255,255,.7)'; c.fillRect(4.5, -4.2, 3.5, 1.4);
   // Schirm
-  c.fillStyle = COL.bike;
+  c.fillStyle = CUR.bike;
   c.beginPath(); c.moveTo(-2, -10.5); c.lineTo(15, -9); c.quadraticCurveTo(18, -8, 16, -6); c.lineTo(0, -7.5); c.closePath(); c.fill();
   c.restore();
 }
@@ -593,12 +694,12 @@ function drawBikeBody(c, b) {
   c.fillStyle = '#4a4d5c'; c.beginPath(); c.arc(0, -14 + s * 0.6, 6, 0, TAU); c.fill();
   c.fillStyle = '#7b7f90'; c.beginPath(); c.arc(0, -14 + s * 0.6, 2.6, 0, TAU); c.fill();
   // Heck
-  poly(c, [[-56, -33 + s], [-36, -39 + s], [-14, -38 + s], [-4, -31 + s], [-8, -22 + s], [-36, -24 + s], [-54, -27 + s]], COL.bike, COL.outline, 2);
+  poly(c, [[-56, -33 + s], [-36, -39 + s], [-14, -38 + s], [-4, -31 + s], [-8, -22 + s], [-36, -24 + s], [-54, -27 + s]], CUR.bike, COL.outline, 2);
   poly(c, [[-36, -39 + s], [-12, -39 + s], [-5, -34 + s], [-36, -34 + s]], '#1b1b25', null);
   c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 2;
   c.beginPath(); c.moveTo(-50, -30 + s); c.lineTo(-20, -30 + s); c.stroke();
   // Tank
-  poly(c, [[-6, -34 + s], [4, -43 + s], [22, -43 + s], [31, -33 + s], [18, -26 + s], [-4, -26 + s]], COL.bike, COL.outline, 2);
+  poly(c, [[-6, -34 + s], [4, -43 + s], [22, -43 + s], [31, -33 + s], [18, -26 + s], [-4, -26 + s]], CUR.bike, COL.outline, 2);
   poly(c, [[6, -41 + s], [20, -41 + s], [24, -36 + s], [8, -36 + s]], 'rgba(255,255,255,.28)', null);
   // Gabel
   const head = [27, -42 + s];
@@ -607,13 +708,14 @@ function drawBikeBody(c, b) {
   // Kotflügel vorn
   c.strokeStyle = COL.outline; c.lineWidth = 7; c.lineCap = 'round';
   c.beginPath(); c.arc(hx, 0, RW + 4, Math.PI * 1.1, Math.PI * 1.62); c.stroke();
-  c.strokeStyle = COL.bike; c.lineWidth = 4;
+  c.strokeStyle = CUR.bike; c.lineWidth = 4;
   c.beginPath(); c.arc(hx, 0, RW + 4, Math.PI * 1.1, Math.PI * 1.62); c.stroke();
   // Startnummer-Tafel
   c.save(); c.translate(32, -47 + s); c.rotate(0.18);
   poly(c, [[-8, -9], [8, -10], [10, 7], [-8, 8]], '#ffffff', COL.outline, 2);
   c.fillStyle = '#111'; c.font = '900 14px Arial Black, Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillText('7', 1, 0);
+  c.font = (CUR.num.length > 1 ? '900 11px' : '900 14px') + ' Arial Black, Arial, sans-serif';
+  c.fillText(CUR.num, 1, 0);
   c.restore();
   // Lenker
   limb(c, [[22, -45 + s], [16, -57 + s]], 3.4, '#22222c');
@@ -628,11 +730,11 @@ function drawMoto(c, b) {
   drawWheel(c, -WB / 2, 0, b.wheelRot);
   drawWheel(c, WB / 2, 0, b.wheelRot);
   drawLeg(c, J.hip, J.legF, true);
-  drawArm(c, J.sh, J.armF, true);
+  drawArm(c, J.root, J.armF, true);
   drawBikeBody(c, b);
   drawTorso(c, J);
   drawLeg(c, J.hip, J.legN, false);
-  drawArm(c, J.sh, J.armN, false);
+  drawArm(c, J.root, J.armN, false);
   drawHelmet(c, J);
 }
 function drawRagdollRider(c, t, spin) {
@@ -643,10 +745,10 @@ function drawRagdollRider(c, t, spin) {
   P.hfx += Math.cos(t * 12) * 14; P.hfy += Math.sin(t * 10) * 10 - 8;
   const J = solvePose(P, 0);
   drawLeg(c, J.hip, J.legF, true);
-  drawArm(c, J.sh, J.armF, true);
+  drawArm(c, J.root, J.armF, true);
   drawTorso(c, J);
   drawLeg(c, J.hip, J.legN, false);
-  drawArm(c, J.sh, J.armN, false);
+  drawArm(c, J.root, J.armN, false);
   drawHelmet(c, J);
 }
 function drawCrashedBike(c, t) {
@@ -657,10 +759,14 @@ function drawCrashedBike(c, t) {
 }
 
 // ===================================================================
-// Physik / Spiel-Logik
+// Physik / Spiel-Logik (gilt für Spieler und Bots)
 // ===================================================================
+const POP_WIN = 0.5;          // so lange (s) vor der Kante darf man "springen" drücken
+const POP_PERFECT = 0.2;      // ... und so knapp davor gibt es den Perfect Pop
+const MIN_SCORE_AIR = 0.8;    // kürzere Hüpfer zählen nicht für Tricks
+
 function activeTrick(I) {
-  for (let i = trickOrder.length - 1; i >= 0; i--) if (I[trickOrder[i]]) return trickOrder[i];
+  for (let i = I.order.length - 1; i >= 0; i--) if (I[I.order[i]]) return I.order[i];
   return null;
 }
 function poseWeight(b) {
@@ -683,9 +789,11 @@ function comboItems(b, slopeAng) {
   return items;
 }
 const comboMult = (n) => (n <= 1 ? 1 : 1 + 0.5 * (n - 1));
-const streakMult = () => 1 + 0.1 * Math.min(game.streak, 10);
+const streakMult = (R = player) => 1 + 0.1 * Math.min(R.streak, 10);
+const scores = (R) => !(game.demo && R.isPlayer);   // Demo-Fahrt im Menü zählt nicht
 
-function takeoff(b, xBall, yBall) {
+function takeoff(R, xBall, yBall) {
+  const b = R.b;
   b.mode = 'air';
   b.x = xBall; b.y = yBall;
   b.vy += GRAV * FIXED_DT;
@@ -693,18 +801,29 @@ function takeoff(b, xBall, yBall) {
   b.airT = 0; b.rot = 0; b.takeoffA = b.a;
   b.th = { cancan: 0, superman: 0, nacnac: 0, cliff: 0 };
   b.maxH = 0;
-  ai.plan = null;
-  if (b.wheelieT >= 1 && !game.demo) {
-    const pts = Math.round(b.wheelieT * 30);
-    popup('WHEELIE ' + b.wheelieT.toFixed(1) + 's  +' + pts, '#ffd23f', 22, b.x, b.y - 90);
+  b.popT = 0;
+  R.plan = null;
+  b.pred = predictLanding(b); R.predT = 0.03;
+  if (b.wheelieT >= 1 && isFx(R)) {
+    popup('WHEELIE ' + b.wheelieT.toFixed(1) + 's  +' + Math.round(b.wheelieT * 30), '#ffd23f', 22, b.x, b.y - 90);
   }
   b.wheelieT = 0;
-  if (!game.demo) { if (b.vy < -150) emitDirt(b.x - 40, terrainY(b.x - 40), b.vx, 0, 8, true); }
+  if (isFx(R) && b.vy < -150) emitDirt(b.x - 40, terrainY(b.x - 40), b.vx, 0, 8, true);
 }
 
-function crash(b, reason) {
+// Rückmeldung zum Absprung-Timing an einer Sprungkante
+function popResult(R, kind) {
+  const b = R.b;
+  if (kind === 'perfect' && scores(R)) { R.score += 100; R.stats.pops++; }
+  if (!isFx(R)) return;
+  if (kind === 'perfect') { popup('PERFECT POP!  +100', '#9dff3a', 22, b.x, b.y - 80); sfx.pop(true); }
+  else if (kind === 'good') { popup('POP!', '#19e3ff', 18, b.x, b.y - 80); sfx.pop(false); }
+  else popup('KEIN ABSPRUNG!', '#ff9f5a', 20, b.x, b.y - 80);
+}
+
+function crash(R, reason) {
+  const b = R.b;
   if (b.mode === 'crash') return;
-  const demo = game.demo;
   const vx = b.vx, vy = b.vy;
   b.mode = 'crash'; b.crashT = 0;
   b.crash = {
@@ -713,9 +832,8 @@ function crash(b, reason) {
     reason,
   };
   for (const k of TRICK_KEYS) b.tw[k] = 0;
-  if (!demo) {
-    game.lives--;
-    game.streak = 0;
+  if (scores(R)) { R.lives--; R.streak = 0; }
+  if (isFx(R)) {
     game.shake = 1; game.slowT = 0.9;
     game.flash = 0.5;
     popup(reason, '#ff3b3b', 34, b.x, b.y - 100);
@@ -727,7 +845,8 @@ function crash(b, reason) {
   }
 }
 
-function land(b) {
+function land(R) {
+  const b = R.b;
   const sl = slopeAt(b.x);
   const gA = Math.atan(sl);
   const d = normAngle(b.a - gA);
@@ -738,18 +857,20 @@ function land(b) {
   const vt = b.vx * tx + b.vy * ty;
   const impact = -(b.vx * nx + b.vy * ny);
 
-  if (Math.abs(d) > CRASH_ANGLE) return crash(b, 'BAD LANDING!');
-  if (poseW > 0.55) return crash(b, 'TRICK NICHT BEENDET!');
+  if (Math.abs(d) > CRASH_ANGLE) return crash(R, 'BAD LANDING!');
+  if (poseW > 0.55) return crash(R, 'TRICK NICHT BEENDET!');
 
   // sauber gelandet -> Auswertung
+  const airT = b.airT;
   const flips = flipCount(b, gA);
   const items = [];
-  for (const k of TRICK_KEYS) if (b.th[k] >= 0.3) items.push({ name: TRICKS[k].name, pts: TRICKS[k].pts });
-  if (flips !== 0) { const f = flipInfo(Math.abs(flips), flips); items.push({ name: f.name, pts: f.pts }); }
+  if (airT >= MIN_SCORE_AIR) {
+    for (const k of TRICK_KEYS) if (b.th[k] >= 0.3) items.push({ name: TRICKS[k].name, pts: TRICKS[k].pts });
+    if (flips !== 0) { const f = flipInfo(Math.abs(flips), flips); items.push({ name: f.name, pts: f.pts }); }
+  }
 
   const perfect = Math.abs(d) < PERFECT_ANGLE;
   const sloppy = Math.abs(d) > SLOPPY_ANGLE;
-  const airT = b.airT;
   const px = b.x, py = b.y;
 
   b.mode = 'ground';
@@ -764,36 +885,43 @@ function land(b) {
   solveGround(b);
   b.vx = b.s * Math.cos(gA); b.vy = b.s * Math.sin(gA);
   b.mvx = b.vx; b.mvy = b.vy;
+  R.plan = null;
 
-  game.lastLand = { d, flips, n: items.length, perfect, sloppy, airT, impact };
-  const demo = game.demo;
-  if (!demo) {
+  R.lastLand = { d, flips, n: items.length, perfect, sloppy, airT, impact };
+  if (R.isPlayer) game.lastLand = R.lastLand;
+  const fx = isFx(R), counts = scores(R);
+  if (counts) {
+    if (airT > 0.55) R.stats.jumps++;
+    R.stats.maxAir = Math.max(R.stats.maxAir, airT);
+  }
+  if (fx) {
     sfx.land(impact);
     if (navigator.vibrate) navigator.vibrate(impact > 400 ? 30 : 12);
     game.shake = Math.max(game.shake, clamp(impact / 700, 0.15, 0.8));
-    game.stats.jumps++;
-    game.stats.maxAir = Math.max(game.stats.maxAir, airT);
   }
-  emitDirt(px, terrainY(px), b.vx, 0, demo ? 6 : clamp(Math.round(impact / 25), 6, 22), impact > 350);
+  if (R.isPlayer && !game.ffwd) emitDirt(px, terrainY(px), b.vx, 0, fx ? clamp(Math.round(impact / 25), 6, 22) : 6, impact > 350);
 
   if (items.length) {
     const mult = comboMult(items.length);
     let base = 0;
     for (const it of items) base += it.pts;
     let total = base * mult;
-    const air = airT > 0.7 ? Math.round(airT * 60) : 0;
-    total += air;
+    total += airT > 0.7 ? Math.round(airT * 60) : 0;
     if (perfect) total *= 1.25;
     else if (sloppy) total *= 0.85;
-    if (perfect) game.streak++; else if (sloppy) game.streak = 0;
-    total *= streakMult();
+    if (perfect) R.streak++; else if (sloppy) R.streak = 0;
+    total *= streakMult(R);
     total = Math.round(total / 10) * 10;
-    if (!demo) {
-      game.score += total;
-      game.stats.bestCombo = Math.max(game.stats.bestCombo, total);
-      game.stats.tricks += items.length;
-      game.stats.flips += Math.abs(flips);
-      if (perfect) game.stats.perfect++;
+    if (R.isPlayer) game.cheer = Math.min(1.6, game.cheer + 0.6);
+    if (counts) {
+      R.score += total;
+      R.stats.bestCombo = Math.max(R.stats.bestCombo, total);
+      R.stats.tricks += items.length;
+      R.stats.flips += Math.abs(flips);
+      if (perfect) R.stats.perfect++;
+    }
+    if (fx) {
+      sfx.crowd();
       items.forEach((it, i) => popup(it.name.toUpperCase() + '  +' + it.pts, i % 2 ? '#19e3ff' : '#ffd23f', 20, px - 20, py - 70 - i * 26, i * 0.08));
       if (items.length > 1) popup('COMBO ×' + mult.toFixed(1), '#9dff3a', 24, px, py - 70 - items.length * 26 - 8, items.length * 0.08);
       popup('+' + fmt(total), '#ffffff', 40 + Math.min(16, total / 400), px, py - 70 - items.length * 26 - 44, items.length * 0.08 + 0.1);
@@ -803,33 +931,55 @@ function land(b) {
       if (perfect) { sfx.perfect(); game.flash = 0.25; }
       sfx.score(items.length + (flips ? 2 : 0));
       popScore();
+    } else if (!R.isPlayer && !game.ffwd) {
+      popup(R.name + ' +' + fmt(total), R.colors.jersey, 14, px, py - 80, 0, true);
     }
   }
-  ai.plan = null;
-  updateHud(true);
+  if (fx) updateHud(true);
 }
 
-function stepGround(b, dt, I) {
+function stepGround(R, dt, I) {
+  const b = R.b;
   b.groundT += dt;
   const sl = slopeAt(b.px), ang = Math.atan(sl);
-  const target = speedTarget(b.px);
-  b.s += (-GRAV * Math.sin(ang) * 0.3 + (target - b.s) * 1.8) * dt;
-  b.s = clamp(b.s, 150, 1000);
+  const done = R.done && !(game.demo && R.isPlayer);
+  const target = done ? 0 : speedTarget(b.px) * R.speedK;
+  b.s += (-GRAV * Math.sin(ang) * 0.3 + (target - b.s) * (done ? 1.2 : 1.8)) * dt;
+  b.s = clamp(b.s, done ? 0 : 150, 1000);
+  const fx = isFx(R);
+
+  // Springen: an einer Rampe wird der Absprung "geladen", auf flachem Boden gibt es einen Hüpfer
+  if (I.jumpPress) {
+    I.jumpPress = false;
+    const j = nextLip(b.px);
+    if (j && b.px > j.start - 80) { b.popT = POP_WIN; b.popWarned = false; }
+    else if (b.groundT > 0.2 && Math.abs(sl) < 0.25 && !done) {
+      b.vx = b.mvx; b.vy = b.mvy - 160;
+      if (fx) sfx.pop(false);
+      takeoff(R, b.x, b.y - 1);
+      return;
+    }
+  }
+  if (b.popT > 0) {
+    b.popT -= dt;
+    if (b.popT <= 0 && fx) popup('ZU FRÜH!', '#ff9f5a', 20, b.x, b.y - 80);
+  }
 
   // Wheelie-Steuerung
-  if (I.back) b.holdBack += dt; else b.holdBack = Math.max(0, b.holdBack - dt * 2);
+  const back = I.lean < -0.4, fwd = I.lean > 0.4;
+  if (back) b.holdBack += dt; else b.holdBack = Math.max(0, b.holdBack - dt * 2);
   let tp = 0;
-  if (I.back) tp = -0.5 - 0.2 * b.holdBack;
-  else if (I.fwd) tp = 0.06;
+  if (back) tp = -0.5 - 0.2 * b.holdBack;
+  else if (fwd) tp = 0.06;
   b.pitchVel += ((tp - b.pitch) * 70 - b.pitchVel * 12) * dt;
   b.pitch += b.pitchVel * dt;
   if (b.pitch > 0.35) b.pitch = 0.35;
-  if (b.pitch < -1.32) { crash(b, 'ÜBERSCHLAG!'); return; }
-  if (b.pitch < -0.3 && I.back) {
+  if (b.pitch < -1.32) { crash(R, 'ÜBERSCHLAG!'); return; }
+  if (b.pitch < -0.3 && back) {
     b.wheelieT += dt;
-    if (!game.demo) { game.score += 30 * dt; game.stats.wheelie += dt; }
+    if (scores(R)) { R.score += 30 * dt; R.stats.wheelie += dt; }
   } else if (b.wheelieT > 0) {
-    if (b.wheelieT >= 1 && !game.demo) popup('WHEELIE ' + b.wheelieT.toFixed(1) + 's  +' + Math.round(b.wheelieT * 30), '#ffd23f', 22, b.x, b.y - 90);
+    if (b.wheelieT >= 1 && fx) popup('WHEELIE ' + b.wheelieT.toFixed(1) + 's  +' + Math.round(b.wheelieT * 30), '#ffd23f', 22, b.x, b.y - 90);
     b.wheelieT = 0;
   }
 
@@ -844,22 +994,46 @@ function stepGround(b, dt, I) {
   // Absprung? (Bodenbahn kruemmt sich staerker weg als die Wurfparabel)
   const yBall = oy + ovy * dt + 0.5 * GRAV * dt * dt;
   const xBall = ox + ovx * dt;
+  // Steilste Steigung, die das Vorderrad gerade verlassen hat (bestimmt die Absprungrichtung)
+  const sf = Math.atan(slopeAt(b.x + Math.cos(b.a) * WB / 2));
+  b.lipA = Math.min(sf, (b.lipA || 0) + 4 * dt);
   if (b.groundT > 0.05 && yBall < b.y - 0.6) {
-    b.vx = ovx; b.vy = ovy;
-    takeoff(b, xBall, yBall);
+    // Absprung entlang der Rampenkante (nicht entlang der gemittelten Radmitten-Bahn)
+    const mAng = Math.atan2(ovy, ovx);
+    const la = Math.min(mAng, b.lipA * 0.92);
+    const spd = Math.max(b.s, Math.hypot(ovx, ovy)) * 0.99;
+    let vx = spd * Math.cos(la), vy = spd * Math.sin(la);
+    // An einer echten Sprungkante entscheidet das Timing über die Höhe
+    const lip = T.jumps.find((j) => b.x > j.x - 170 && b.x < j.x + 60);
+    if (lip && lip !== b.lastLip && !done) {
+      b.lastLip = lip;   // pro Kante nur einmal werten (nicht nach einem Hüpfer auf der Kante)
+      if (b.popT > 0) {
+        const perfect = POP_WIN - b.popT <= POP_PERFECT;
+        if (perfect) { vx *= 1.03; vy *= 1.08; }
+        popResult(R, perfect ? 'perfect' : 'good');
+      } else {
+        vy *= 0.45;
+        popResult(R, 'none');
+      }
+    }
+    b.vx = vx; b.vy = vy;
+    takeoff(R, xBall, yBall);
     return;
   }
 
-  // Staub
-  b.dustT -= dt;
-  if (b.dustT <= 0 && b.s > 200) {
-    b.dustT = 0.02;
-    const rx = b.x - Math.cos(b.a) * WB / 2, ry = terrainY(rx);
-    emitDirt(rx, ry, -b.s, 0, 1, false);
+  // Staub (nur beim Spieler, die Geister bleiben sauber)
+  if (R.isPlayer) {
+    b.dustT -= dt;
+    if (b.dustT <= 0 && b.s > 200) {
+      b.dustT = 0.02;
+      const rx = b.x - Math.cos(b.a) * WB / 2, ry = terrainY(rx);
+      emitDirt(rx, ry, -b.s, 0, 1, false);
+    }
   }
 }
 
-function stepAir(b, dt, I) {
+function stepAir(R, dt, I) {
+  const b = R.b;
   b.airT += dt;
   b.vy += GRAV * dt;
   b.x += b.vx * dt;
@@ -868,7 +1042,7 @@ function stepAir(b, dt, I) {
   b.s *= 1 - 0.25 * dt;
   b.maxH = Math.max(b.maxH, terrainY(b.x) - b.y);
 
-  const inp = (I.fwd ? 1 : 0) - (I.back ? 1 : 0);
+  const inp = Math.abs(I.lean) > 0.15 ? clamp(I.lean, -1, 1) : 0;
   if (inp !== 0) {
     const tw = inp * 7.6;
     b.w += (tw - b.w) * Math.min(1, dt * 7);
@@ -899,7 +1073,7 @@ function stepAir(b, dt, I) {
     const penF = fy + RW * Math.sqrt(1 + slF * slF) - terrainY(fx);
     // Kopf trifft Boden -> Crash
     const headX = b.x - 2 * c + 80 * s, headY = b.y - 2 * s - 80 * c;
-    if (headY > terrainY(headX) - 4) return crash(b, 'KOPF VORAN!');
+    if (headY > terrainY(headX) - 4) return crash(R, 'KOPF VORAN!');
     if (penR >= 0 || penF >= 0) {
       // Rad berührt den Boden: nur "landen", wenn wir uns auf den Boden zubewegen.
       // Beim Absprung (Rad dreht sich in die Rampe) schieben wir das Bike nur nach oben.
@@ -907,13 +1081,14 @@ function stepAir(b, dt, I) {
       const sl = useR ? slR : slF;
       const sq = Math.sqrt(1 + sl * sl);
       const approach = -(b.vx * sl / sq - b.vy / sq);
-      if (b.airT > 0.06 && approach > 25) land(b);
+      if (approach > 25) land(R);
       else b.y -= Math.max(penR, penF);
     }
   }
 }
 
-function stepCrash(b, dt) {
+function stepCrash(R, dt) {
+  const b = R.b;
   b.crashT += dt;
   const C = b.crash;
   for (const part of [C.bike, C.rider]) {
@@ -926,7 +1101,7 @@ function stepCrash(b, dt) {
       part.y = gy - r;
       if (part.vy > 70) {
         part.vy *= -0.35; part.vx *= 0.72; part.w *= 0.7;
-        emitDirt(part.x, gy, part.vx, 0, 4, false);
+        if (R.isPlayer) emitDirt(part.x, gy, part.vx, 0, 4, false);
       } else part.vy = 0;
       part.vx *= 1 - 2.2 * dt;
       part.w *= 1 - 3 * dt;
@@ -935,61 +1110,134 @@ function stepCrash(b, dt) {
   b.x = C.rider.x; b.y = C.rider.y;
   b.vx = C.rider.vx; b.vy = C.rider.vy;
   if (b.crashT > 1.7) {
-    if (game.demo) { placeBike(findSafeSpot(Math.max(C.bike.x, C.rider.x) + 200)); return; }
-    if (game.lives > 0) {
-      placeBike(findSafeSpot(Math.max(C.bike.x, C.rider.x) + 200));
-      bike.flicker = 1.6;
-      game.streak = 0;
-      updateHud(true);
-    } else endGame();
+    const spot = findSafeSpot(Math.max(C.bike.x, C.rider.x) + 200);
+    if (game.demo && R.isPlayer) { if (spot > T.finishX - 150) startDemo(); else placeBike(b, spot); return; }
+    if (R.lives > 0) {
+      if (spot > T.finishX - 200) { placeBike(b, T.finishX + 20, R.speedK); riderFinish(R); return; }   // Rest übersprungen -> ins Ziel gerollt
+      placeBike(b, spot, R.speedK);
+      b.flicker = 1.6;
+      R.streak = 0;
+      if (isFx(R)) updateHud(true);
+    } else {
+      R.out = true;
+      if (R.isPlayer && !game.demo) endGame('out');
+    }
   }
 }
 
-function step(dt) {
-  const b = bike;
-  game.time += dt;
-  const I = game.demo ? ai : input;
-  if (game.demo) aiUpdate(b, dt);
+function riderFinish(R) {
+  R.done = true;
+  R.bonus = R.lives * 250;
+  if (scores(R)) R.score += R.bonus;
+  if (R.isPlayer && !game.demo) onFinish();
+}
 
+function stepRider(R, dt) {
+  const b = R.b;
+  if (R.out) return;
+  let I = R.input;
+  if (R.isPlayer && !game.demo && !game.autopilot) { if (R.done) I = IDLE; }
+  else if (R.done) I = IDLE;
+  else botControl(R, R.isPlayer ? (game.demo ? 0.75 : game.autopilot) : R.skill);
+
+  if (b.mode === 'air') {
+    R.predT -= dt;
+    if (R.predT <= 0) { b.pred = predictLanding(b); R.predT = 0.03; }
+  }
   if (b.mode === 'ground') {
-    stepGround(b, dt, I);
+    stepGround(R, dt, I);
     if (b.mode === 'ground') {
       for (const k of TRICK_KEYS) b.tw[k] += (0 - b.tw[k]) * Math.min(1, dt * 12);
     }
-  } else if (b.mode === 'air') stepAir(b, dt, I);
-  else stepCrash(b, dt);
+  } else if (b.mode === 'air') stepAir(R, dt, I);
+  else stepCrash(R, dt);
+  if (R.out || R.b !== b) return;
 
   if (b.mode !== 'crash') {
     // Federung
     b.susVel += (-300 * b.sus - 15 * b.susVel) * dt;
     b.sus = clamp(b.sus + b.susVel * dt, -10, 10);
-    const targetLean = (I.fwd ? 1 : 0) - (I.back ? 1 : 0);
-    b.lean += (targetLean - b.lean) * Math.min(1, dt * 10);
+    b.lean += (clamp(I.lean, -1, 1) - b.lean) * Math.min(1, dt * 10);
     if (b.flicker > 0) b.flicker -= dt;
-    if (!game.demo) game.stats.dist = Math.max(game.stats.dist, b.px / 20);
+    if (scores(R)) R.stats.dist = Math.max(R.stats.dist, b.px / 20);
+    // Ziel
+    if (!R.done && b.px >= T.finishX) {
+      if (game.demo && R.isPlayer) { startDemo(); return; }
+      riderFinish(R);
+    }
   }
 }
 
+function step(dt) {
+  game.time += dt;
+  for (const R of riders) stepRider(R, dt);
+  if (!game.demo && game.state === 'play' && game.finishing) {
+    game.finishT += dt;
+    if (game.finishT > (bike.mode === 'air' ? 5 : 2.6)) endGame('finish');
+  }
+}
+
+function onFinish() {
+  game.finishing = true; game.finishT = 0;
+  el.banner.textContent = 'ZIEL!';
+  el.banner.classList.remove('hidden');
+  emitConfetti(bike.x + 260, bike.y - 120, 100);
+  game.flash = 0.35; game.cheer = 1.6;
+  sfx.record(); sfx.crowd();
+}
+
 // ===================================================================
-// Autopilot (Menü-Demo + Tests)
+// Bot-Steuerung (Gegner, Menü-Demo, Tests). skill 0..1
 // ===================================================================
-function aiUpdate(b, dt) {
-  for (const k of ['back', 'fwd', ...TRICK_KEYS]) ai[k] = false;
-  trickOrder.length = 0;
+const BOT_ORDER = ['cliff', 'nacnac', 'superman', 'cancan'];
+function shuffle(a) {
+  const r = a.slice();
+  for (let i = r.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [r[i], r[j]] = [r[j], r[i]]; }
+  return r;
+}
+function botControl(R, sk) {
+  const b = R.b, I = R.input;
+  I.lean = 0;
+  for (const k of TRICK_KEYS) I[k] = false;
+  I.order.length = 0;
+  if (b.mode === 'ground') {
+    // Absprung-Timing an der nächsten Kante
+    const j = nextLip(b.px);
+    if (j && b.px > j.start - 80 && b.popT <= 0) {
+      if (R.popFor !== j) {
+        R.popFor = j;
+        R.popAt = Math.random() < 0.55 + sk * 0.45 ? rand(0.06, 0.15 + (1 - sk) * 0.3) : -1;
+      }
+      const ttl = (j.x - 40 - b.px) / Math.max(b.s, 50);
+      if (R.popAt > 0 && ttl <= R.popAt) { I.jumpPress = true; R.popAt = 0; }
+    }
+    return;
+  }
   if (b.mode !== 'air') return;
-  if (!ai.plan) {
-    const flipOK = b.pred.t > 1.05;
-    ai.plan = {
-      trick: Math.random() < 0.8 ? TRICK_KEYS[(Math.random() * 4) | 0] : null,
-      flip: flipOK && Math.random() < 0.45 ? (Math.random() < 0.6 ? -1 : 1) : 0,
-      holdFrom: rand(0.12, 0.3),
+  if (!R.plan) {
+    const total = b.pred.t;
+    const slots = clamp(Math.floor((total - 0.55) / 0.5), 0, 4);
+    const nT = clamp(Math.round(slots * (0.4 + 0.6 * sk) + rand(-0.4, 0.4)), 0, slots);
+    let flip = 0;
+    if (total > 1.45 && Math.random() < 0.25 + 0.7 * sk) flip = total > 2.3 && sk > 0.85 ? 2 : 1;
+    R.plan = {
+      flip, dir: total > 1.7 && Math.random() < sk ? 1 : -1,
+      tricks: (sk > 0.85 ? BOT_ORDER : shuffle(BOT_ORDER)).slice(0, nT),
+      margin: Math.random() < (1 - sk) * 0.12 ? 0.18 : 0.5 + (1 - sk) * 0.3 * Math.random(),
     };
   }
-  const p = ai.plan;
+  const p = R.plan;
   const turns = flipTurns(b, Math.atan(b.pred.slope));
-  if (p.flip < 0 && turns > -0.8 && b.airT > 0.05) ai.back = true;
-  if (p.flip > 0 && turns < 0.8 && b.airT > 0.05) ai.fwd = true;
-  if (p.trick && b.airT > p.holdFrom && b.pred.t > 0.55) { ai[p.trick] = true; trickOrder.push(p.trick); }
+  if (p.flip) {
+    if (p.dir < 0 && turns > -(p.flip - 0.22)) I.lean = -1;
+    if (p.dir > 0 && turns < (p.flip - 0.22)) I.lean = 1;
+  }
+  const t = b.airT;
+  const slot = Math.floor((t - 0.15) / 0.5), inSlot = ((t - 0.15) % 0.5) < 0.44;
+  if (t > 0.15 && b.pred.t > p.margin && inSlot && slot < p.tricks.length) {
+    const k = p.tricks[slot];
+    I[k] = true; I.order.push(k);
+  }
 }
 
 // ===================================================================
@@ -1016,7 +1264,7 @@ function resize() {
   g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
   view.vignette = vg;
 }
-window.addEventListener('resize', resize);
+window.addEventListener('resize', () => { resize(); stickHome(stickL); stickHome(stickR); });
 window.addEventListener('orientationchange', () => setTimeout(resize, 120));
 
 function snapCamera() {
@@ -1090,20 +1338,6 @@ function drawClouds(c, W, H) {
     c.fill();
   }
 }
-function drawMountains(c, W, H, groundSy, f, color, amp, freq, seed, sharp) {
-  const yb = lerp(H * 0.66, groundSy, f);
-  c.fillStyle = rgb(color);
-  c.beginPath(); c.moveTo(0, H);
-  const off = view.camX * f * 0.5;
-  for (let x = 0; x <= W + 12; x += 12) {
-    const wx = (x + off) * freq + seed;
-    let n = 1 - Math.abs(Math.sin(wx)) * 0.9;
-    n = n * 0.55 + (0.5 + 0.5 * Math.sin(wx * 2.3 + seed * 3)) * 0.3 + (0.5 + 0.5 * Math.sin(wx * 5.1 + seed)) * 0.15;
-    c.lineTo(x, yb - amp * Math.pow(n, sharp));
-  }
-  c.lineTo(W + 12, H); c.closePath(); c.fill();
-}
-
 // ---------- Welt ----------
 function drawTerrain(c, x0, x1, yTop, yBot) {
   const i0 = Math.floor(x0 / STEP) * STEP;
@@ -1208,23 +1442,14 @@ function drawWorldProps(c, x0, x1) {
     if (px < 700) continue;
     const sl = Math.abs(slopeAt(px));
     if (sl > 0.06 || Math.abs(slopeAt(px - 30)) > 0.08 || Math.abs(slopeAt(px + 30)) > 0.08) continue;
-    const type = Math.floor(hash(cell * 9.3) * 5);
+    if (px > T.finishX - 300) continue;
+    const type = [0, 1, 4][Math.floor(hash(cell * 9.3) * 3)];
     drawProp(c, type, px, terrainY(px) + 2, 0.9 + hash(cell * 4.4) * 0.5);
   }
-  // Start-Bogen
-  const sx = 640;
-  if (sx > x0 - 150 && sx < x1 + 150) {
-    const y = terrainY(sx);
-    c.fillStyle = '#23232f'; c.fillRect(sx - 150, y - 150, 10, 150); c.fillRect(sx + 140, y - 150, 10, 150);
-    c.fillStyle = '#ff2e93'; c.fillRect(sx - 150, y - 150, 300, 44);
-    c.fillStyle = '#fff';
-    for (let i = 0; i < 30; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2 === 0) c.fillRect(sx - 150 + i * 10, y - 150 + j * 11, 10, 11);
-    c.fillStyle = '#ffd23f'; c.fillRect(sx - 150, y - 106, 300, 18);
-    c.fillStyle = '#17171f'; c.font = '900 italic 15px Arial Black, Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText('FMX KING · START', sx, y - 97);
-  }
+  drawGate(c, 640, 'FMX KING · START', x0, x1);
+  drawGate(c, T.finishX, 'ZIEL', x0, x1, true);
   // Entfernungsschilder alle 100 m
-  for (let m = Math.max(1, Math.floor(x0 / 2000)); m * 2000 < x1 + 100; m++) {
+  for (let m = Math.max(1, Math.floor(x0 / 2000)); m * 2000 < x1 + 100 && m * 2000 < T.finishX - 400; m++) {
     const x = m * 2000, y = terrainY(x);
     c.fillStyle = '#e8e8f0'; c.fillRect(x - 2, y - 56, 4, 56);
     c.fillStyle = '#ffd23f'; c.fillRect(x - 26, y - 70, 52, 24);
@@ -1250,6 +1475,158 @@ function drawWorldProps(c, x0, x1) {
     c.strokeStyle = '#eee'; c.lineWidth = 3; c.beginPath(); c.moveTo(j.x - 4, fy + 2); c.lineTo(j.x - 4, fy - 62); c.stroke();
     const w = Math.sin(game.time * 6 + j.x) * 4;
     c.fillStyle = '#ffd23f'; c.beginPath(); c.moveTo(j.x - 4, fy - 62); c.lineTo(j.x - 4 + 26, fy - 55 + w); c.lineTo(j.x - 4, fy - 46); c.closePath(); c.fill();
+  }
+}
+
+
+// ---------- Stadion ----------
+let crowdTile = null;
+function makeCrowdTile() {
+  const t = document.createElement('canvas');
+  t.width = 512; t.height = 128;
+  const g = t.getContext('2d');
+  const cols = ['#ff2e93', '#ffd23f', '#19e3ff', '#9dff3a', '#ff6a00', '#ffffff', '#7a5cff', '#ff5a5a'];
+  const skin = ['#f1c8a0', '#c68a5e', '#8d5a3a', '#ffe0c0'];
+  for (let r = 0; r < 8; r++) {
+    const y = 16 * r + 14;
+    g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(0, 16 * r + 14, 512, 2);
+    for (let x = 0; x < 512; x += 8) {
+      if (hash(r * 91 + x * 0.37) < 0.08) continue;
+      const ox = x + (r % 2) * 4 + hash(x + r * 7) * 2;
+      g.fillStyle = cols[(hash(x * 1.7 + r * 13) * cols.length) | 0];
+      g.beginPath(); g.roundRect ? g.roundRect(ox, y - 2, 6.4, 8, 2) : g.rect(ox, y - 2, 6.4, 8); g.fill();
+      g.fillStyle = skin[(hash(x * 3.3 + r) * skin.length) | 0];
+      g.beginPath(); g.arc(ox + 3.2, y - 5.5, 2.7, 0, TAU); g.fill();
+      if (hash(x * 5.1 + r * 3) < 0.18) { // Arme hoch
+        g.strokeStyle = skin[0]; g.lineWidth = 1.2;
+        g.beginPath(); g.moveTo(ox + 1, y); g.lineTo(ox - 1, y - 8); g.moveTo(ox + 5.4, y); g.lineTo(ox + 7.4, y - 8); g.stroke();
+      }
+    }
+  }
+  crowdTile = t;
+}
+
+function drawStand(c, W, H, groundSy, u, f, hU, offU, scrollF) {
+  const yb = lerp(H * 0.7, groundSy, f) + offU * u;
+  const th = hU * u, top = yb - th;
+  const g = c.createLinearGradient(0, top, 0, yb);
+  g.addColorStop(0, rgb(mixc(pal.m2, [0, 0, 0], 0.4)));
+  g.addColorStop(1, rgb(mixc(pal.m3, [0, 0, 0], 0.25)));
+  c.fillStyle = g; c.fillRect(0, top, W, th);
+  // Publikum (4 Bänder, die beim Jubeln hüpfen)
+  const sc = th / 128, tw = 512 * sc;
+  const shift = (view.camX * scrollF * u) % tw;
+  const amp = (0.25 + game.cheer * 2.2) * u;
+  for (let band = 0; band < 4; band++) {
+    const bob = Math.sin(game.time * 5.5 + band * 1.9) * amp;
+    for (let x = -shift - tw; x < W; x += tw) {
+      c.drawImage(crowdTile, 0, band * 32, 512, 32, x, top + band * 32 * sc + bob, tw + 1, 32 * sc);
+    }
+  }
+  // Abdunklung je nach Tageszeit
+  const night = pal.stars;
+  c.fillStyle = rgb(pal.skyTop, lerp(0.1, 0.55, night) + (pal.idx === 0 ? 0.14 : 0));
+  c.fillRect(0, top, W, th);
+  // Kamerablitze
+  c.globalCompositeOperation = 'lighter';
+  for (let k = 0; k < 14; k++) {
+    const ph = game.time * (1.2 + hash(k) * 1.6) + k * 3.1;
+    if (ph % 1 > 0.12 + game.cheer * 0.08) continue;
+    const fx = hash(k * 7.7 + Math.floor(ph)) * W, fy = top + hash(k * 3.3 + Math.floor(ph)) * th;
+    c.fillStyle = 'rgba(255,255,255,.9)'; c.fillRect(fx - 1, fy - 1, 3, 3);
+    c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(fx - 4, fy, 9, 1); c.fillRect(fx, fy - 4, 1, 9);
+  }
+  c.globalCompositeOperation = 'source-over';
+  // Brüstung
+  c.fillStyle = rgb(mixc(pal.m1, [0, 0, 0], 0.3)); c.fillRect(0, yb - 3 * u, W, 3 * u);
+  c.fillStyle = rgb(pal.edge, 0.55); c.fillRect(0, top, W, 1.6 * u);
+  return top;
+}
+
+function drawStadium(c, W, H, groundSy, u) {
+  if (!crowdTile) makeCrowdTile();
+  const night = pal.stars;
+  const span = 640 * u;
+  drawStand(c, W, H, groundSy, u, 0.92, 74, -2, 0.55);
+  const topUp = drawStand(c, W, H, groundSy, u, 0.7, 82, -78, 0.35);
+  // Dach
+  const roofY = topUp - 16 * u;
+  c.fillStyle = rgb(mixc(pal.m3, [0, 0, 0], 0.55)); c.fillRect(0, roofY, W, 16 * u);
+  c.fillStyle = rgb(pal.edge, 0.7); c.fillRect(0, roofY + 14 * u, W, 2 * u);
+  c.strokeStyle = 'rgba(0,0,0,.45)'; c.lineWidth = Math.max(1, u);
+  c.beginPath();
+  for (let x = -((view.camX * 0.3 * u) % (40 * u)); x < W; x += 40 * u) { c.moveTo(x, roofY); c.lineTo(x + 20 * u, roofY + 14 * u); c.lineTo(x + 40 * u, roofY); }
+  c.stroke();
+  // Dachlichter
+  c.fillStyle = `rgba(255,240,190,${0.35 + 0.6 * night})`;
+  for (let x = -((view.camX * 0.3 * u) % (30 * u)); x < W; x += 30 * u) c.fillRect(x, roofY + 11 * u, 6 * u, 2.5 * u);
+  // Flutlichter + Anzeigetafel auf dem Dach
+  const camP = view.camX * 0.3 * u;
+  const period = span * Math.ceil(W / span + 2);
+  for (let i = 0; i < Math.ceil(W / span) + 2; i++) {
+    const mx = (((i * span - camP) % period) + period) % period - span;
+    c.fillStyle = rgb(mixc(pal.m3, [0, 0, 0], 0.6));
+    c.fillRect(mx - 2 * u, roofY - 34 * u, 4 * u, 34 * u);
+    c.fillRect(mx - 22 * u, roofY - 52 * u, 44 * u, 20 * u);
+    c.fillStyle = `rgba(255,248,210,${0.5 + 0.5 * night})`;
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 2; b++) c.fillRect(mx - 20 * u + a * 10.5 * u, roofY - 50 * u + b * 9 * u, 8.5 * u, 7 * u);
+    if (night > 0.05) {
+      const gl = c.createRadialGradient(mx, roofY - 42 * u, 2 * u, mx, roofY - 42 * u, 110 * u);
+      gl.addColorStop(0, `rgba(255,244,200,${0.55 * night})`); gl.addColorStop(1, 'rgba(255,244,200,0)');
+      c.fillStyle = gl; c.fillRect(mx - 120 * u, roofY - 160 * u, 240 * u, 240 * u);
+    }
+  }
+  // Anzeigetafel
+  const P = 1700 * u;
+  const jx = ((((900 * u - view.camX * 0.35 * u) % P) + P) % P) - 260 * u;
+  const jy = topUp + 12 * u, jw = 170 * u, jh = 62 * u;
+  c.fillStyle = '#0a0a14'; c.fillRect(jx - 4 * u, jy - 4 * u, jw + 8 * u, jh + 8 * u);
+  const sg = c.createLinearGradient(jx, jy, jx + jw, jy + jh);
+  const ph = (Math.sin(game.time * 1.4) + 1) / 2;
+  sg.addColorStop(0, rgb(mixc([25, 227, 255], [255, 46, 147], ph))); sg.addColorStop(1, rgb(mixc([255, 46, 147], [255, 210, 63], ph)));
+  c.fillStyle = sg; c.fillRect(jx, jy, jw, jh);
+  c.fillStyle = 'rgba(0,0,0,.35)';
+  for (let y = jy; y < jy + jh; y += 3 * u) c.fillRect(jx, y, jw, 1);
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `900 italic ${Math.round(26 * u)}px "Arial Black", Impact, sans-serif`;
+  c.fillText('FMX KING', jx + jw / 2, jy + jh * 0.38);
+  c.font = `900 ${Math.round(10 * u)}px "Arial Black", Arial, sans-serif`;
+  const msgs = ['BIGGEST AIR', 'SUPERMAN!', 'NEW RECORD?', 'BACKFLIP!'];
+  c.fillText(msgs[Math.floor(game.time / 2) % msgs.length], jx + jw / 2, jy + jh * 0.78);
+}
+
+const AD_TEXT = ['TURBO MX', 'NITRO', 'DIRT KING', 'MOTO MAX', 'AIR TIME', 'MEGA JUMP', 'SPEED ZONE', 'FMX KING'];
+const AD_COL = ['#e8272f', '#1e6fe8', '#f2b705', '#16a34a', '#d946ef', '#f97316', '#0ea5b7', '#111827'];
+function drawBoards(c, x0, x1) {
+  const BW = 150;
+  for (let i = Math.floor(x0 / BW); i * BW < x1; i++) {
+    const x = i * BW, k = ((i % 8) + 8) % 8;
+    c.fillStyle = '#12121a'; c.fillRect(x, -40, BW, 40);
+    c.fillStyle = AD_COL[k]; c.fillRect(x + 2, -38, BW - 4, 34);
+    c.fillStyle = 'rgba(255,255,255,.18)'; c.fillRect(x + 2, -38, BW - 4, 8);
+    c.fillStyle = k === 2 ? '#111' : '#fff';
+    c.font = '900 italic 18px "Arial Black", Impact, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(AD_TEXT[k], x + BW / 2, -21);
+  }
+}
+
+function drawGate(c, gx, label, x0, x1, finish) {
+  if (gx < x0 - 200 || gx > x1 + 200) return;
+  const y = terrainY(gx);
+  const w = 150;
+  c.fillStyle = '#23232f'; c.fillRect(gx - w, y - 170, 12, 170); c.fillRect(gx + w - 12, y - 170, 12, 170);
+  c.fillStyle = finish ? '#ffffff' : '#ff2e93'; c.fillRect(gx - w, y - 170, w * 2, 50);
+  if (finish) {
+    c.fillStyle = '#111';
+    for (let i = 0; i < 30; i++) for (let j = 0; j < 5; j++) if ((i + j) % 2 === 0) c.fillRect(gx - w + i * 10, y - 170 + j * 10, 10, 10);
+  }
+  c.fillStyle = '#ffd23f'; c.fillRect(gx - w, y - 120, w * 2, 22);
+  c.fillStyle = '#17171f'; c.font = '900 italic 17px "Arial Black", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(label, gx, y - 109);
+  if (finish) { // Zielband am Boden
+    for (let j = 0; j < 8; j++) { c.fillStyle = j % 2 ? '#111' : '#fff'; c.fillRect(gx - 5, y - 14 - j * 0, 10, 0); }
+    c.fillStyle = '#fff'; c.fillRect(gx - 6, y - 6, 12, 6);
+    c.fillStyle = '#111'; c.fillRect(gx - 6, y - 6, 6, 3); c.fillRect(gx, y - 3, 6, 3);
   }
 }
 
@@ -1294,7 +1671,7 @@ function drawPopups(c) {
     if (p.delay > 0) continue;
     const k = clamp(p.life / p.max, 0, 1);
     const pop = 1 + Math.max(0, (k - 0.85) * 5);
-    c.globalAlpha = Math.min(1, k * 2.2);
+    c.globalAlpha = Math.min(1, k * 2.2) * (p.ghost ? 0.7 : 1);
     c.font = `900 italic ${Math.round(p.size * pop)}px "Arial Black", Impact, sans-serif`;
     c.lineWidth = Math.max(4, p.size * 0.22);
     const half = c.measureText(p.text).width / 2 + 8;
@@ -1305,7 +1682,9 @@ function drawPopups(c) {
   c.globalAlpha = 1;
 }
 
-function drawBike(c, b) {
+function drawBike(c, R) {
+  const b = R.b;
+  CUR = R.colors;
   if (b.mode === 'crash') {
     const C = b.crash;
     c.save(); c.translate(C.bike.x, C.bike.y); c.rotate(C.bike.a); drawCrashedBike(c, b.crashT); c.restore();
@@ -1315,7 +1694,7 @@ function drawBike(c, b) {
   if (b.flicker > 0 && Math.floor(b.flicker * 14) % 2 === 0) c.globalAlpha = 0.35;
   c.save();
   c.translate(b.x, b.y); c.rotate(b.a);
-  if (pal.stars > 0.3) { // Neon-Unterboden
+  if (R.isPlayer && pal.stars > 0.3) { // Neon-Unterboden
     const g = c.createRadialGradient(0, 8, 4, 0, 8, 70);
     g.addColorStop(0, `rgba(25,227,255,${0.35 * pal.stars})`); g.addColorStop(1, 'rgba(25,227,255,0)');
     c.fillStyle = g; c.fillRect(-80, -50, 160, 120);
@@ -1325,10 +1704,47 @@ function drawBike(c, b) {
   c.globalAlpha = 1;
 }
 
+// Gegner als Geister: erst deckend auf eine eigene Ebene, dann halbtransparent drüber
+let ghostCv = null, gctx = null;
+function drawGhosts(c, Z, ox, oy) {
+  const bots = riders.filter((r) => !r.isPlayer && !r.out);
+  if (!bots.length) return;
+  const dpr = view.dpr;
+  if (!ghostCv || ghostCv.width !== cv.width || ghostCv.height !== cv.height) {
+    ghostCv = document.createElement('canvas');
+    ghostCv.width = cv.width; ghostCv.height = cv.height;
+    gctx = ghostCv.getContext('2d');
+  }
+  gctx.setTransform(1, 0, 0, 1, 0, 0);
+  gctx.clearRect(0, 0, ghostCv.width, ghostCv.height);
+  gctx.setTransform(Z * dpr, 0, 0, Z * dpr, (-view.camX * Z + ox) * dpr, (-view.camY * Z + oy) * dpr);
+  for (const R of bots) drawBike(gctx, R);
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 0.45;
+  c.drawImage(ghostCv, 0, 0);
+  c.restore();
+  // Namensschilder
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = '900 13px "Arial Black", Arial, sans-serif';
+  for (const R of bots) {
+    const b = R.b;
+    const x = b.mode === 'crash' ? b.crash.rider.x : b.x, y = (b.mode === 'crash' ? b.crash.rider.y : b.y) - 112;
+    const label = R.name + ' · ' + fmt(R.score);
+    const w = c.measureText(label).width + 16;
+    c.globalAlpha = 0.8;
+    c.fillStyle = 'rgba(10,6,30,.7)';
+    c.beginPath(); c.roundRect ? c.roundRect(x - w / 2, y - 11, w, 22, 11) : c.rect(x - w / 2, y - 11, w, 22); c.fill();
+    c.fillStyle = R.colors.jersey; c.fillRect(x - w / 2 + 6, y - 4, 4, 8);
+    c.fillStyle = '#fff'; c.fillText(label, x + 3, y + 1);
+  }
+  c.globalAlpha = 1;
+}
+
 function render(dt) {
   const c = ctx;
   const { W, H, dpr } = view;
-  updatePalette(view.camX + W / (view.scale * view.zoom) * 0.3);
+  updatePalette();
 
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const Z = view.scale * view.zoom;
@@ -1339,17 +1755,17 @@ function render(dt) {
 
   drawSky(c, W, H);
   drawClouds(c, W, H);
-  drawMountains(c, W, H, groundSy, 0.2, pal.m1, 110, 0.0042, 1.3, 1.4);
-  drawMountains(c, W, H, groundSy, 0.45, pal.m2, 90, 0.0065, 4.1, 1.2);
-  drawMountains(c, W, H, groundSy, 0.72, pal.m3, 60, 0.011, 7.7, 1.1);
+  drawStadium(c, W, H, groundSy, Z);
 
   c.setTransform(Z * dpr, 0, 0, Z * dpr, (-view.camX * Z + ox) * dpr, (-view.camY * Z + oy) * dpr);
   const x0 = view.camX - 10, x1 = view.camX + vw + 10;
+  drawBoards(c, x0, x1);
   drawTerrain(c, x0, x1, view.camY, view.camY + vh + 60);
   drawWorldProps(c, x0, x1);
   drawBikeShadow(c, bike);
   drawParticles(c);
-  drawBike(c, bike);
+  drawGhosts(c, Z, ox, oy);
+  drawBike(c, player);
   drawPopups(c);
 
   // Screen-Space-Effekte
@@ -1374,25 +1790,50 @@ function render(dt) {
 // HUD / UI
 // ===================================================================
 const el = {
-  hud: $('hud'), score: $('hud-score'), best: $('hud-best'), dist: $('hud-dist'), streak: $('hud-streak'), lives: $('hud-lives'),
-  combo: $('combo'), warn: $('warn'), hint: $('hint'), controls: $('controls'),
+  hud: $('hud'), score: $('hud-score'), best: $('hud-best'), goal: $('hud-goal'), dist: $('hud-dist'), bar: $('hud-bar'),
+  streak: $('hud-streak'), lives: $('hud-lives'), board: $('board'), jumpcue: $('jumpcue'), combo: $('combo'), warn: $('warn'), banner: $('banner'), hint: $('hint'), controls: $('controls'),
 };
 let lastHud = {};
 function popScore() {
   el.score.classList.add('pop');
   setTimeout(() => el.score.classList.remove('pop'), 140);
 }
+const MEDAL_ICON = ['', '🥉', '🥈', '🥇'];
 function updateHud(force) {
   if (game.demo) return;
   const L = lastHud;
+  const def = T.def;
   const s = Math.round(game.dispScore);
   if (force || L.score !== s) { el.score.textContent = fmt(s); L.score = s; }
-  const best = Math.max(store.data.best, Math.floor(game.score));
+  const rec = store.trackRec(def.id);
+  const best = Math.max(rec.best, Math.floor(game.score));
   if (force || L.best !== best) { el.best.textContent = fmt(best); L.best = best; }
-  const d = Math.floor(game.stats.dist);
-  if (force || L.dist !== d) { el.dist.textContent = d + ' m · ' + pal.name; L.dist = d; }
+  // nächstes Medaillen-Ziel
+  const m = trackInfo(def).medals;
+  const cur = Math.floor(game.score);
+  const goal = cur < m.bronze ? [1, m.bronze] : cur < m.silver ? [2, m.silver] : cur < m.gold ? [3, m.gold] : null;
+  const gtxt = goal ? 'ZIEL ' + MEDAL_ICON[goal[0]] + ' ' + fmt(goal[1]) : '🥇 GOLD GEHOLT!';
+  if (force || L.goal !== gtxt) { el.goal.textContent = gtxt; L.goal = gtxt; }
+  const pr = clamp(bike.px / T.finishX, 0, 1);
+  const pc = Math.floor(pr * 100);
+  if (force || L.pc !== pc) {
+    el.dist.textContent = def.name + ' · ' + pc + ' %';
+    el.bar.style.width = pc + '%';
+    L.pc = pc;
+  }
   const st = game.streak > 0 ? '🔥 STREAK ×' + streakMult().toFixed(1) : '';
   if (force || L.streak !== st) { el.streak.textContent = st; L.streak = st; }
+  // Live-Rangliste gegen die Bots (max. 4x pro Sekunde)
+  if (force || !(game.time - (L.boardT || -1) < 0.25)) {
+    L.boardT = game.time;
+    const rank = riders.slice().sort((a, b) => b.score - a.score);
+    const key = rank.map((r) => r.name + Math.floor(r.score)).join('|');
+    if (force || L.board !== key) {
+      el.board.innerHTML = rank.map((r, i) => '<div class="br' + (r.isPlayer ? ' me' : '') + (r.out ? ' out' : '') + '"><span class="dot" style="background:' +
+        r.colors.jersey + '"></span>' + (i + 1) + '. ' + (r.isPlayer ? 'Du' : r.name) + '<b>' + fmt(Math.floor(r.score)) + '</b></div>').join('');
+      L.board = key;
+    }
+  }
   const lv = game.lives;
   if (force || L.lives !== lv) {
     let h = '';
@@ -1412,6 +1853,21 @@ function updateCombo() {
     key = html;
     warn = poseWeight(b) > 0.3 && b.pred.t < 0.5;
   }
+  // Hinweis zum Absprung an der Rampe
+  let cue = 0;
+  if (!game.demo && b.mode === 'ground' && !player.done) {
+    const j = nextLip(b.px);
+    if (j && b.px > j.start - 80) {
+      if (b.popT > 0) cue = 2;
+      else if ((j.x - 40 - b.px) / Math.max(b.s, 50) < 0.75) cue = 1;
+    }
+  }
+  if (cue !== lastHud.cue) {
+    lastHud.cue = cue;
+    el.jumpcue.classList.toggle('hidden', !cue);
+    el.jumpcue.classList.toggle('armed', cue === 2);
+    el.jumpcue.textContent = cue === 2 ? '✓ GELADEN' : '▲ SPRING!';
+  }
   if (key !== lastHud.combo) {
     lastHud.combo = key;
     el.combo.innerHTML = html;
@@ -1421,18 +1877,51 @@ function updateCombo() {
 }
 
 // ---------- Screens ----------
-const screens = ['menu', 'howto', 'scores', 'pause', 'over'];
+const screens = ['menu', 'tracks', 'howto', 'scores', 'pause', 'over'];
 function showScreen(name) {
   for (const s of screens) $('screen-' + s).classList.toggle('active', s === name);
 }
 function setPlayUI(on) {
   el.hud.classList.toggle('hidden', !on);
   el.controls.classList.toggle('hidden', !on);
-  if (!on) { el.combo.classList.add('hidden'); el.warn.classList.add('hidden'); el.hint.classList.add('hidden'); }
+  if (on) { stickHome(stickL); stickHome(stickR); }
+  if (!on) { el.jumpcue.classList.add('hidden'); lastHud.cue = 0; el.banner.classList.add('hidden'); el.combo.classList.add('hidden'); el.warn.classList.add('hidden'); el.hint.classList.add('hidden'); }
 }
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
+const medalsHtml = (n) => [1, 2, 3].map((i) => '<span class="mdl' + (i <= n ? ' got' : '') + '">' + MEDAL_ICON[i] + '</span>').join('');
 
-function renderScores(target, opts = {}) {
-  const list = store.data.scores.slice(0, opts.limit || 10);
+function renderTracks() {
+  let h = '';
+  for (const def of TRACKS) {
+    const info = trackInfo(def);
+    const rec = store.trackRec(def.id);
+    const th = BIOMES[def.theme];
+    h += '<button class="track-card" data-track="' + def.id + '">' +
+      '<div class="tc-sky" style="background:linear-gradient(' + rgb(th.skyTop) + ',' + rgb(th.skyMid) + ' 60%,' + rgb(th.skyBot) + ')"></div>' +
+      '<div class="tc-top"><span class="tc-name">' + def.name + '</span><span class="tc-stars">' + '★'.repeat(def.stars) + '☆'.repeat(3 - def.stars) + '</span></div>' +
+      '<div class="tc-blurb">' + def.blurb + '</div>' +
+      '<div class="tc-meta">' + info.jumps + ' Sprünge · ' + Math.round(info.length / 20) + ' m</div>' +
+      '<div class="tc-best">Best <b>' + fmt(rec.best) + '</b> ' + medalsHtml(medalFor(rec.best, def)) + '</div>' +
+      '<div class="tc-goal">🥇 ab ' + fmt(info.medals.gold) + ' · Profi ≈ ' + fmt(info.par) + '</div>' +
+      '</button>';
+  }
+  $('track-list').innerHTML = h;
+  $('track-list').querySelectorAll('.track-card').forEach((b) => b.addEventListener('click', () => { sfx.init(); sfx.click(); startGame(b.dataset.track); }));
+}
+function totalMedals() {
+  return TRACKS.reduce((n, d) => n + medalFor(store.trackRec(d.id).best, d), 0);
+}
+function updateMenuInfo() { $('menu-best').textContent = totalMedals() + ' / ' + TRACKS.length * 3; }
+
+let scoreTab = 'arena';
+function renderScoreTabs() {
+  $('score-tabs').innerHTML = TRACKS.map((d) => '<button class="tab' + (d.id === scoreTab ? ' on' : '') + '" data-track="' + d.id + '">' + d.name + '</button>').join('');
+  $('score-tabs').querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { sfx.click(); scoreTab = b.dataset.track; renderScoreTabs(); }));
+  renderScores($('scores-list'), scoreTab);
+}
+function renderScores(target, trackId, opts = {}) {
+  const rec = store.trackRec(trackId);
+  const list = rec.scores.slice(0, opts.limit || 10);
   if (!list.length) { target.innerHTML = '<div class="empty">Noch keine Einträge – fahr los!</div>'; return; }
   let h = '<table>';
   list.forEach((e, i) => {
@@ -1446,81 +1935,131 @@ function renderScores(target, opts = {}) {
   if (opts.highlight) {
     const inp = target.querySelector('#name-input');
     if (inp) inp.addEventListener('input', () => {
-      const entry = store.data.scores.find((s) => s.id === opts.highlight);
+      const entry = rec.scores.find((x) => x.id === opts.highlight);
       if (entry) { entry.name = inp.value.slice(0, 12) || 'Fahrer'; store.data.name = entry.name; store.save(); }
     });
   }
 }
-function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])); }
 
 // ===================================================================
 // Spielablauf
 // ===================================================================
 function startDemo() {
   game.demo = true;
-  resetTerrain();
-  placeBike(findSafeSpot(900));
+  buildTrack(TRACKS[game.demoIdx++ % TRACKS.length]);
+  updatePalette();
+  riders = [player];
+  resetRider(player);
+  placeBike(bike, findSafeSpot(900));
   view.zoom = 1; snapCamera();
   parts.length = 0; popups.length = 0;
 }
 
-function startGame() {
+function startGame(trackId) {
   sfx.init();
-  input.back = input.fwd = false; TRICK_KEYS.forEach((k) => (input[k] = false)); trickOrder = [];
-  document.querySelectorAll('.ctl').forEach((b) => b.classList.remove('active'));
+  const def = trackById(trackId || game.trackId);
+  game.trackId = def.id;
+  store.data.lastTrack = def.id; store.save();
+  releaseAll();
   game.demo = false;
   game.state = 'play';
-  game.score = 0; game.dispScore = 0; game.lives = LIVES; game.streak = 0;
-  game.time = 0; game.timeScale = 1; game.slowT = 0; game.shake = 0; game.flash = 0;
-  game.stats = newStats(); game.newRecord = false; game.runEntry = null;
-  resetTerrain();
-  placeBike(900);
+  game.dispScore = 0;
+  game.time = 0; game.timeScale = 1; game.slowT = 0; game.shake = 0; game.flash = 0; game.cheer = 0;
+  game.finishing = false; game.finishT = 0;
+  el.banner.classList.add('hidden');
+  game.newRecord = false; game.runEntry = null;
+  buildTrack(def);
+  updatePalette();
+  // Spieler + 3 Bot-Gegner (Geister). Die Bots starten leicht versetzt dahinter.
+  resetRider(player);
+  placeBike(bike, 250);
+  const skills = BOT_SKILL[def.stars] || BOT_SKILL[1];
+  riders = [player, ...BOT_DEFS.map((d, i) => {
+    const R = newRider({ name: d.name, colors: d.colors, skill: skills[i], speedK: 0.985 + i * 0.015 });
+    placeBike(R.b, 250 - (i + 1) * 70, R.speedK);
+    return R;
+  })];
   parts.length = 0; popups.length = 0;
   view.zoom = 1; snapCamera();
   lastHud = {};
   showScreen(null);
   setPlayUI(true);
   updateHud(true);
-  if (!store.data.seenHint) {
-    el.hint.innerHTML = '← Links: <b>neigen / Wheelie</b> &nbsp;·&nbsp; Rechts: <b>Tricks halten</b>, vor der Landung <b>loslassen</b>!';
+  if (!store.data.seenHint2) {
+    el.hint.innerHTML = 'Linker Stick: <b>← → neigen</b>, <b>↑ springen</b> (kurz vor der Rampenkante!)<br>Rechter Stick: <b>Richtung = Trick</b> halten, vor der Landung loslassen';
     el.hint.classList.remove('hidden');
-    setTimeout(() => el.hint.classList.add('hidden'), 7000);
-    store.data.seenHint = true; store.save();
+    setTimeout(() => el.hint.classList.add('hidden'), 8000);
+    store.data.seenHint2 = true; store.save();
   }
 }
 
-function endGame() {
+function endGame(reason) {
+  if (game.state === 'over') return;
   game.state = 'over';
   setPlayUI(false);
+  releaseAll();
+  // Bots, die noch unterwegs sind, im Schnelldurchlauf ins Ziel bringen
+  game.ffwd = true;
+  for (let i = 0; i < 120 * 300 && riders.some((r) => !r.isPlayer && !r.done && !r.out); i++) {
+    for (const R of riders) if (!R.isPlayer) stepRider(R, FIXED_DT);
+  }
+  game.ffwd = false;
+  const def = T.def;
+  const finished = reason === 'finish';
   const sc = Math.floor(game.score);
-  const prevBest = store.data.best;
+  const ranking = riders.slice().sort((a, b) => b.score - a.score);
+  const place = ranking.indexOf(player) + 1;
+  const rec = store.trackRec(def.id);
+  const prevBest = rec.best;
+  const prevMedal = medalFor(prevBest, def);
   game.newRecord = sc > prevBest && sc > 0;
+  if (place === 1) rec.wins = (rec.wins || 0) + 1;
   let id = null;
   if (sc > 0) {
     id = Date.now();
-    store.data.scores.push({ id, score: sc, name: store.data.name || 'Fahrer' });
-    store.data.scores.sort((a, b) => b.score - a.score);
-    store.data.scores = store.data.scores.slice(0, 10);
-    if (!store.data.scores.some((e) => e.id === id)) id = null;
+    rec.scores.push({ id, score: sc, name: store.data.name || 'Fahrer' });
+    rec.scores.sort((a, b) => b.score - a.score);
+    rec.scores = rec.scores.slice(0, 10);
+    if (!rec.scores.some((e) => e.id === id)) id = null;
   }
-  if (sc > prevBest) store.data.best = sc;
+  if (sc > prevBest) rec.best = sc;
   store.save();
   const S = game.stats;
+  const info = trackInfo(def);
+  const medal = medalFor(sc, def);
+  $('over-title').textContent = place === 1 ? '🏆 Sieg!' : finished ? '🏁 Platz ' + place + ' von ' + riders.length : 'Ausgeschieden – Platz ' + place;
+  $('over-track').textContent = def.name;
   $('over-score').textContent = fmt(sc);
   $('over-badge').classList.toggle('hidden', !game.newRecord);
+  $('over-badge').textContent = medal > prevMedal ? '🏅 NEUE MEDAILLE!' : '🏆 NEUER REKORD!';
+  const m = info.medals;
+  $('over-medals').innerHTML =
+    [[1, m.bronze], [2, m.silver], [3, m.gold]].map(([i, v]) => '<span class="mdl-chip' + (medal >= i ? ' got' : '') + '">' + MEDAL_ICON[i] + ' ' + fmt(v) + '</span>').join('') +
+    '<div class="par">Profi-Richtwert: ≈ ' + fmt(info.par) + '</div>';
   $('over-stats').innerHTML =
-    '<span>Distanz <b>' + Math.floor(S.dist) + ' m</b></span>' +
-    '<span>Sprünge <b>' + S.jumps + '</b></span>' +
+    '<span>Sprünge <b>' + S.jumps + ' / ' + info.jumps + '</b></span>' +
     '<span>Beste Combo <b>' + fmt(S.bestCombo) + '</b></span>' +
     '<span>Flips <b>' + S.flips + '</b></span>' +
-    '<span>Längste Luft <b>' + S.maxAir.toFixed(1) + ' s</b></span>' +
-    '<span>Perfekte Landungen <b>' + S.perfect + '</b></span>';
-  renderScores($('over-table'), { limit: 5, highlight: id });
+    '<span>Perfect Pops <b>' + S.pops + '</b></span>' +
+    '<span>Perfekte Landungen <b>' + S.perfect + '</b></span>' +
+    (player.bonus ? '<span>Ziel-Bonus <b>+' + fmt(player.bonus) + '</b></span>' : '');
+  $('over-race').innerHTML = ranking.map((R, i) =>
+    '<div class="race-row' + (R.isPlayer ? ' me' : '') + '"><span class="rk">' + (i + 1) + '.</span>' +
+    '<span class="dot" style="background:' + R.colors.jersey + '"></span>' +
+    '<span class="nm">' + escapeHtml(R.isPlayer ? 'Du' : R.name) + (R.out ? ' <small>(raus)</small>' : '') + '</span>' +
+    '<span class="sc">' + fmt(R.score) + '</span></div>').join('');
+  renderScores($('over-table'), def.id, { limit: 5, highlight: id });
+  const idx = TRACKS.indexOf(trackById(def.id));
+  const next = TRACKS[idx + 1];
+  $('btn-next').classList.toggle('hidden', !next);
+  $('btn-next').dataset.track = next ? next.id : '';
   game.demo = true;
-  placeBike(findSafeSpot(bike.px + 300));
+  riders = [player];
+  placeBike(bike, findSafeSpot(bike.px + 300));
   snapCamera();
   showScreen('over');
-  if (game.newRecord) sfx.record(); else sfx.over();
+  if (place === 1 || game.newRecord) sfx.record(); else sfx.over();
+  updateMenuInfo();
 }
 
 function pauseGame() {
@@ -1539,92 +2078,173 @@ function toMenu() {
   game.state = 'menu';
   setPlayUI(false);
   startDemo();
-  $('menu-best').textContent = fmt(store.data.best);
+  updateMenuInfo();
   showScreen('menu');
+}
+function openTracks() {
+  renderTracks();
+  showScreen('tracks');
 }
 
 // ===================================================================
 // Eingabe
 // ===================================================================
-const ACTIONS = ['back', 'fwd', ...TRICK_KEYS];
-function setAct(act, down) {
-  if (game.state !== 'play') down = false;
-  if (input[act] === down) return;
-  input[act] = down;
-  if (down) el.hint.classList.add('hidden');
-  if (TRICK_KEYS.includes(act)) {
-    trickOrder = trickOrder.filter((k) => k !== act);
-    if (down) { trickOrder.push(act); if (bike.mode === 'air') sfx.trick(); }
-  }
-  const btn = document.querySelector('.ctl[data-act="' + act + '"]');
-  if (btn) btn.classList.toggle('active', down);
-}
-function releaseAll() { ACTIONS.forEach((a) => setAct(a, false)); }
+// ---------- Virtuelle Sticks ----------
+// Linker Stick: ← → neigen (analog), ↑ springen. Rechter Stick: Richtung wählt den Trick.
+// Die Sticks erscheinen dort, wo der Daumen aufsetzt (jeweils linke / rechte Bildschirmhälfte).
+const stickL = { el: $('stick-l'), zone: $('zone-l'), id: null, x: 0, y: 0, latch: false };
+const stickR = { el: $('stick-r'), zone: $('zone-r'), id: null, x: 0, y: 0, trick: null };
+for (const st of [stickL, stickR]) st.knob = st.el.querySelector('.knob');
 
-document.querySelectorAll('.ctl').forEach((btn) => {
-  const act = btn.dataset.act;
-  btn.addEventListener('pointerdown', (e) => {
+function placeStick(st, cx, cy) {
+  const r = st.el.offsetWidth / 2;
+  st.cx = cx; st.cy = cy;
+  st.el.style.left = (cx - r) + 'px';
+  st.el.style.top = (cy - r) + 'px';
+}
+function stickHome(st) {
+  const r = (st.el.offsetWidth || 120) / 2;
+  const m = 22 + r;
+  placeStick(st, st === stickL ? m + 8 : view.W - m - 8, view.H - m);
+}
+function moveStick(st, e, onChange) {
+  const r = st.el.offsetWidth / 2;
+  let dx = e.clientX - st.cx, dy = e.clientY - st.cy;
+  const m = Math.hypot(dx, dy);
+  if (m > r) { dx *= r / m; dy *= r / m; }
+  st.knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  st.x = dx / r; st.y = dy / r;
+  onChange(st.x, st.y);
+}
+function releaseStick(st, onChange) {
+  if (st.id !== null) { try { st.zone.releasePointerCapture(st.id); } catch (err) { /* ignore */ } }
+  st.id = null; st.x = st.y = 0;
+  st.knob.style.transform = '';
+  st.el.classList.remove('active');
+  stickHome(st);
+  onChange(0, 0);
+}
+function bindStick(st, onChange) {
+  st.zone.addEventListener('pointerdown', (e) => {
+    if (st.id !== null || game.state !== 'play') return;
     e.preventDefault();
     sfx.init();
-    try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    setAct(act, true);
+    el.hint.classList.add('hidden');
+    st.id = e.pointerId;
+    try { st.zone.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    const r = st.el.offsetWidth / 2;
+    placeStick(st, clamp(e.clientX, r + 6, view.W - r - 6), clamp(e.clientY, r + 60, view.H - r - 6));
+    st.el.classList.add('active');
+    moveStick(st, e, onChange);
   });
-  const up = (e) => { e.preventDefault(); setAct(act, false); };
-  btn.addEventListener('pointerup', up);
-  btn.addEventListener('pointercancel', up);
-  btn.addEventListener('lostpointercapture', () => setAct(act, false));
-  btn.addEventListener('contextmenu', (e) => e.preventDefault());
-});
+  st.zone.addEventListener('pointermove', (e) => { if (e.pointerId === st.id) { e.preventDefault(); moveStick(st, e, onChange); } });
+  const end = (e) => { if (e.pointerId === st.id) releaseStick(st, onChange); };
+  st.zone.addEventListener('pointerup', end);
+  st.zone.addEventListener('pointercancel', end);
+  st.zone.addEventListener('lostpointercapture', end);
+  st.zone.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 
-const KEYMAP = {
-  ArrowLeft: 'back', a: 'back', A: 'back',
-  ArrowRight: 'fwd', d: 'fwd', D: 'fwd',
-  z: 'cancan', Z: 'cancan', y: 'cancan', Y: 'cancan',
-  x: 'superman', X: 'superman', ArrowUp: 'superman',
-  c: 'nacnac', C: 'nacnac',
-  v: 'cliff', V: 'cliff', ArrowDown: 'cliff',
+function onLeftStick(x, y) {
+  const dz = 0.2;
+  input.lean = Math.abs(x) < dz ? 0 : Math.sign(x) * (Math.abs(x) - dz) / (1 - dz);
+  if (y < -0.6 && !stickL.latch) { stickL.latch = true; pressJump(); }
+  if (y > -0.35) stickL.latch = false;
+  stickL.el.querySelector('.lbl.up').classList.toggle('on', stickL.latch);
+  stickL.el.querySelector('.lbl.left').classList.toggle('on', input.lean < -0.3);
+  stickL.el.querySelector('.lbl.right').classList.toggle('on', input.lean > 0.3);
+}
+function onRightStick(x, y) {
+  let t = null;
+  if (Math.hypot(x, y) > 0.5) t = Math.abs(x) > Math.abs(y) ? (x > 0 ? 'cliff' : 'nacnac') : (y < 0 ? 'superman' : 'cancan');
+  setTrick(t);
+}
+function pressJump() {
+  if (game.state !== 'play') return;
+  input.jumpPress = true;
+}
+function setTrick(t) {
+  if (game.state !== 'play') t = null;
+  if (stickR.trick === t) return;
+  stickR.trick = t;
+  for (const k of TRICK_KEYS) input[k] = k === t;
+  input.order = t ? [t] : [];
+  if (t && bike.mode === 'air') sfx.trick();
+  stickR.el.querySelectorAll('.lbl').forEach((l) => l.classList.toggle('on', l.dataset.t === t));
+}
+bindStick(stickL, onLeftStick);
+bindStick(stickR, onRightStick);
+
+// ---------- Tastatur ----------
+const keyState = { left: false, right: false, tricks: [] };
+const TRICK_KEYMAP = {
+  i: 'superman', x: 'superman', l: 'cliff', v: 'cliff', k: 'cancan', z: 'cancan', y: 'cancan', j: 'nacnac', c: 'nacnac',
 };
+function updateKeyLean() { input.lean = (keyState.right ? 1 : 0) - (keyState.left ? 1 : 0); }
+function releaseAll() {
+  keyState.left = keyState.right = false; keyState.tricks = [];
+  input.lean = 0; input.jumpPress = false;
+  setTrick(null);
+  if (stickL.id !== null) releaseStick(stickL, onLeftStick);
+  if (stickR.id !== null) releaseStick(stickR, onRightStick);
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT') return;
   sfx.init();
-  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+  const k = e.key;
+  if (k === 'p' || k === 'P' || k === 'Escape') {
     if (game.state === 'play') pauseGame(); else if (game.state === 'paused') resumeGame();
     return;
   }
-  if (e.key === 'Enter' || e.key === ' ') {
-    if (game.state === 'menu' || game.state === 'over') { e.preventDefault(); startGame(); return; }
-    if (game.state === 'paused') { resumeGame(); return; }
+  if (game.state !== 'play') {
+    if (k === 'Enter' || k === ' ') {
+      if (game.state === 'over') { e.preventDefault(); startGame(); return; }
+      if (game.state === 'menu' && $('screen-menu').classList.contains('active')) { e.preventDefault(); openTracks(); return; }
+      if (game.state === 'paused') { resumeGame(); return; }
+    }
+    return;
   }
-  const act = KEYMAP[e.key];
-  if (act) { e.preventDefault(); if (!e.repeat) setAct(act, true); }
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); keyState.left = true; updateKeyLean(); return; }
+  if (k === 'ArrowRight' || k === 'd' || k === 'D') { e.preventDefault(); keyState.right = true; updateKeyLean(); return; }
+  if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ') { e.preventDefault(); if (!e.repeat) pressJump(); return; }
+  const t = TRICK_KEYMAP[k.toLowerCase()];
+  if (t) {
+    e.preventDefault();
+    if (!e.repeat) { keyState.tricks = keyState.tricks.filter((x) => x !== t); keyState.tricks.push(t); setTrick(t); }
+  }
 });
 window.addEventListener('keyup', (e) => {
-  const act = KEYMAP[e.key];
-  if (act) setAct(act, false);
+  const k = e.key;
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A') { keyState.left = false; updateKeyLean(); return; }
+  if (k === 'ArrowRight' || k === 'd' || k === 'D') { keyState.right = false; updateKeyLean(); return; }
+  const t = TRICK_KEYMAP[k.toLowerCase()];
+  if (t) { keyState.tricks = keyState.tricks.filter((x) => x !== t); setTrick(keyState.tricks[keyState.tricks.length - 1] || null); }
 });
 window.addEventListener('blur', () => { releaseAll(); pauseGame(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); pauseGame(); } });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function updateSoundBtn() { $('btn-sound').textContent = sfx.muted ? '🔇 Sound aus' : '🔊 Sound an'; }
-$('btn-start').addEventListener('click', () => { sfx.init(); sfx.click(); startGame(); });
+$('btn-start').addEventListener('click', () => { sfx.init(); sfx.click(); openTracks(); });
 $('btn-howto').addEventListener('click', () => { sfx.init(); sfx.click(); showScreen('howto'); });
-$('btn-scores').addEventListener('click', () => { sfx.init(); sfx.click(); renderScores($('scores-list')); showScreen('scores'); });
+$('btn-scores').addEventListener('click', () => { sfx.init(); sfx.click(); scoreTab = store.data.lastTrack || 'arena'; renderScoreTabs(); showScreen('scores'); });
 $('btn-sound').addEventListener('click', () => { sfx.init(); sfx.setMuted(!sfx.muted); updateSoundBtn(); sfx.click(); });
 document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { sfx.click(); showScreen(b.dataset.goto); }));
 $('btn-pause').addEventListener('click', () => { releaseAll(); pauseGame(); });
 $('btn-resume').addEventListener('click', () => { sfx.click(); resumeGame(); });
-$('btn-restart').addEventListener('click', () => { sfx.click(); startGame(); });
+$('btn-restart').addEventListener('click', () => { sfx.click(); startGame(game.trackId); });
 $('btn-quit').addEventListener('click', () => { sfx.click(); toMenu(); });
-$('btn-retry').addEventListener('click', () => { sfx.click(); startGame(); });
+$('btn-retry').addEventListener('click', () => { sfx.click(); startGame(game.trackId); });
 $('btn-menu').addEventListener('click', () => { sfx.click(); toMenu(); });
+$('btn-tracks').addEventListener('click', () => { sfx.click(); game.state = 'menu'; startDemo(); openTracks(); });
+$('btn-next').addEventListener('click', () => { sfx.click(); startGame($('btn-next').dataset.track); });
 
 // ===================================================================
 // Hauptschleife
 // ===================================================================
 let last = performance.now();
 let acc = 0;
-let predTimer = 0;
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1638,8 +2258,6 @@ function frame(now) {
     if (game.slowT > 0) { game.slowT -= dt; game.timeScale += (0.35 - game.timeScale) * Math.min(1, dt * 12); }
     else game.timeScale += (1 - game.timeScale) * Math.min(1, dt * 6);
 
-    predTimer -= dt;
-    if (bike.mode === 'air' && predTimer <= 0) { bike.pred = predictLanding(bike); predTimer = 0.03; }
 
     acc += dt * game.timeScale;
     let n = 0;
@@ -1648,6 +2266,7 @@ function frame(now) {
 
     updateParticles(dt * game.timeScale);
     game.shake = Math.max(0, game.shake - dt * 2.4);
+    game.cheer = Math.max(0, game.cheer - dt * 0.5);
     game.flash = Math.max(0, game.flash - dt * 2.5);
     updateCamera(dt);
 
@@ -1660,7 +2279,7 @@ function frame(now) {
     // Motor-Sound
     const b = bike;
     if (game.state === 'play' && b.mode !== 'crash') {
-      const rpm = b.mode === 'air' ? 0.9 + 0.08 * Math.sin(game.time * 40) : clamp(b.s / 900, 0.15, 1) + (input.back ? 0.1 : 0);
+      const rpm = b.mode === 'air' ? 0.9 + 0.08 * Math.sin(game.time * 40) : clamp(b.s / 900, 0.15, 1) + (input.lean < -0.4 ? 0.1 : 0);
       sfx.engine(rpm, true);
     } else sfx.engine(0, false);
   }
@@ -1671,8 +2290,9 @@ function frame(now) {
 // Start
 // ===================================================================
 resize();
+stickHome(stickL); stickHome(stickR);
 updateSoundBtn();
-$('menu-best').textContent = fmt(store.data.best);
+updateMenuInfo();
 startDemo();
 requestAnimationFrame(frame);
 
@@ -1681,5 +2301,5 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 
 // Debug / Tests
-window.FMX = { game, bike, input, ai, T, step, predictLanding,  startGame, terrainY, slopeAt, setAct, store, view, pal, get parts() { return parts; } };
+window.FMX = { game, bike, player, snapCamera, get riders() { return riders; }, input, setTrick, pressJump, T, TRACKS, buildTrack, trackInfo, medalFor, endGame, step, predictLanding, startGame, terrainY, slopeAt, store, view, pal, get parts() { return parts; }, get popups() { return popups; } };
 })();
