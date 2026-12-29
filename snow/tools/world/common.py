@@ -1,6 +1,7 @@
 import bpy,math,numpy as np,os
 HERE=os.path.dirname(os.path.abspath(__file__))
-AZ=math.radians(113); EL=math.radians(33)          # Sonne: rechts vorn; Blender: +Y = Fahrtrichtung
+NIGHT=bool(os.environ.get('GK_NIGHT')); YAW=49 if NIGHT else 0        # Nachtlevel: Blick 49 Grad weiter rechts, Mond vorn links
+AZ=math.radians(14 if NIGHT else 113); EL=math.radians(22 if NIGHT else 33)          # Sonne: rechts vorn; Blender: +Y = Fahrtrichtung
 SUN=(math.sin(AZ)*math.cos(EL),math.cos(AZ)*math.cos(EL),math.sin(EL))
 SUN_E=3.4; SKY_K=0.62
 def sky_image():
@@ -19,11 +20,13 @@ def setup(samples):
     c.max_bounces=5; c.diffuse_bounces=3; c.transparent_max_bounces=24; c.use_adaptive_sampling=True; c.adaptive_threshold=.03; c.sample_clamp_indirect=6
     s.view_settings.view_transform='Raw'; s.render.use_persistent_data=True
     w=bpy.data.worlds.new('w'); s.world=w; w.use_nodes=True; n=w.node_tree.nodes; l=w.node_tree.links
+    if NIGHT: n['Background'].inputs[0].default_value=(.16,.26,.50,1); n['Background'].inputs[1].default_value=.42
     e=n.new('ShaderNodeTexEnvironment'); e.image=sky_image(); m=n.new('ShaderNodeMapping'); t=n.new('ShaderNodeTexCoord')
     # Equirect-Mitte liegt in Blender bei Richtung +X?  -> Kalibrierung: Mitte = -Y ... siehe rot
     m.inputs['Rotation'].default_value[2]=ROT
-    l.new(t.outputs['Generated'],m.inputs['Vector']); l.new(m.outputs[0],e.inputs[0]); l.new(e.outputs[0],n['Background'].inputs[0]); n['Background'].inputs[1].default_value=SKY_K
-    d=bpy.data.lights.new('sun','SUN'); d.energy=SUN_E; d.color=(1,.93,.82); d.angle=.012; o=bpy.data.objects.new('sun',d); bpy.context.collection.objects.link(o)
+    l.new(t.outputs['Generated'],m.inputs['Vector']); l.new(m.outputs[0],e.inputs[0]); 
+    if not NIGHT: l.new(e.outputs[0],n['Background'].inputs[0]); n['Background'].inputs[1].default_value=SKY_K
+    d=bpy.data.lights.new('sun','SUN'); d.energy=SUN_E; d.color=(.72,.84,1) if NIGHT else (1,.93,.82); d.angle=.012; o=bpy.data.objects.new('sun',d); bpy.context.collection.objects.link(o)
     from mathutils import Vector
     o.rotation_mode='QUATERNION'; o.rotation_quaternion=Vector(SUN).to_track_quat('Z','Y')
     return s

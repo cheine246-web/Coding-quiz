@@ -25,7 +25,8 @@ const fmtT = (n) => (n === 2 ? 'Double ' : n === 3 ? 'Triple ' : n > 3 ? n + 'x 
 
 // hold = Sprungknopf gedrückt (Spieler): halten lädt auf, loslassen springt.
 // jump = sofort abspringen (nutzen die Bots direkt).
-export function newInput() { return { x: 0, y: 0, hold: false, jump: false, grab: null }; }
+// flip = in der Luft einmal antippen: ganzer Salto (1 rückwärts, -1 vorwärts).
+export function newInput() { return { x: 0, y: 0, hold: false, jump: false, flip: 0, grab: null }; }
 
 export function newRider(opts = {}) {
   return Object.assign({
@@ -35,7 +36,7 @@ export function newRider(opts = {}) {
     airT: 0, spin: 0, spinW: 0, flip: 0, flipW: 0,
     grabW: { indy: 0, melon: 0, tail: 0, method: 0 },
     grabT: { indy: 0, melon: 0, tail: 0, method: 0 },
-    armedX: false, armedY: false,
+    armedX: false, armedY: false, dirY: 0, flipGoal: null, boost: 0,
     popT: 0, charge: 0, held: false, spent: false, tuck: false, lastLip: null, rail: null, railT: 0, railPts: 0, board: 0, brake: false,
     stance: 0, crashT: 0, groundT: 1, lean: 0,
     score: 0, streak: 0, done: false,
@@ -91,13 +92,13 @@ function takeoff(R, vy) {
   R.held = false; R.charge = 0; R.tuck = false;
   R.mode = 'air'; R.vy = vy; R.airT = 0;
   R.spin = 0; R.spinW = 0; R.flip = 0; R.flipW = 0;
-  R.armedX = false; R.armedY = false;
+  R.armedX = false; R.armedY = false; R.dirY = null; R.flipGoal = null;
   R.popT = 0; R.plan = null; R.rail = null;
   for (const k of GRAB_KEYS) R.grabT[k] = 0;
 }
 
 function crash(R, reason, ev) {
-  R.mode = 'crash'; R.crashT = 0; R.held = false; R.charge = 0; R.spent = true; R.tuck = false; R.streak = 0; R.stats.crashes++;
+  R.mode = 'crash'; R.crashT = 0; R.held = false; R.charge = 0; R.spent = true; R.tuck = false; R.streak = 0; R.boost = 0; R.stats.crashes++;
   R.v *= 0.35; R.vy = 0;
   for (const k of GRAB_KEYS) R.grabW[k] = 0;
   ev.push({ type: 'crash', reason, R });
@@ -133,8 +134,10 @@ function land(R, ev) {
     R.score += total;
     R.stats.tricks += items.length;
     R.stats.bestCombo = Math.max(R.stats.bestCombo, total);
+    // sauber gelandeter Trick = kurzer Tempo-Schub
+    if (perfect && total >= 600) R.boost = clamp(0.5 + total / 6000, 0.6, 1.5);
   }
-  ev.push({ type: 'land', items, total, mult, perfect, airT, R });
+  ev.push({ type: 'land', items, total, mult, perfect, airT, boost: R.boost, R });
 }
 
 function endRail(R, ev) {
@@ -161,8 +164,9 @@ function stepGround(R, I, dt, ev) {
   const vs = Math.cos(R.psi), vx = Math.sin(R.psi);
   const slope = (groundHeight(R.x + vx * 0.4, R.s + vs * 0.4) - groundHeight(R.x - vx * 0.4, R.s - vs * 0.4)) / 0.8;
   const acc = -GRAV * slope / Math.sqrt(1 + slope * slope) - FRICTION - DRAG * R.drag * (R.tuck ? 0.7 : 1) * R.v * R.v
-    - Math.abs(steer) * 0.6 - (R.brake ? 6 : 0) - (done ? 7 : 0);
-  R.v = clamp(R.v + acc * dt, done ? 0 : R.brake ? 6 : 8, 32);
+    - Math.abs(steer) * 0.6 - (R.brake ? 6 : 0) - (done ? 7 : 0) + (R.boost > 0 && !R.brake ? 2.6 : 0);
+  R.boost = done ? 0 : Math.max(0, R.boost - dt);
+  R.v = clamp(R.v + acc * dt, done ? 0 : R.brake ? 6 : 8, 33);
 
   // Springen: vor einem Kicker wird der Absprung "geladen", sonst direkter Ollie
   if (I.jump && !done) {
@@ -260,7 +264,9 @@ function stepAir(R, I, dt, ev) {
 
   // Drehungen erst, wenn der Stick einmal in der Mitte war (sonst dreht man beim Anfahren ungewollt)
   if (Math.abs(I.x) < 0.3) R.armedX = true;
-  if (Math.abs(I.y) < 0.3) R.armedY = true;
+  // Salto: Stick einmal zur Mitte oder in die Gegenrichtung seit dem Absprung
+  if (R.dirY === null) R.dirY = Math.abs(I.y) < 0.3 ? 0 : Math.sign(I.y);
+  if (Math.abs(I.y) < 0.3 || Math.sign(I.y) !== R.dirY) R.armedY = true;
   const ix = R.armedX && Math.abs(I.x) > 0.25 ? clamp(I.x, -1, 1) : 0;
   const iy = R.armedY && Math.abs(I.y) > 0.45 ? clamp(I.y, -1, 1) : 0;
   if (ix) R.spinW += (ix * 8 - R.spinW) * Math.min(1, dt * 9);
@@ -269,10 +275,23 @@ function stepAir(R, I, dt, ev) {
     if (Math.abs(d) < 1.0) R.spinW += (30 * d - 9 * R.spinW) * dt;
     else R.spinW *= 1 - 0.5 * dt;
   }
-  if (iy) R.flipW += (iy * 7 - R.flipW) * Math.min(1, dt * 9);      // Stick unten = Backflip
+  if (I.flip) {
+    // Antippen dreht genau eine Runde, aber nur, wenn die Zeit bis zum Boden dafür reicht
+    const goal = (R.flipGoal ?? Math.round(R.flip / TAU)) + I.flip;
+    if (Math.abs(goal * TAU - R.flip) / 8 < predictAir(R) - 0.12) R.flipGoal = goal;
+    I.flip = 0;
+  }
+  if (iy) { R.flipW += (iy * 7 - R.flipW) * Math.min(1, dt * 9); R.flipGoal = null; }      // Stick unten = Backflip
   else {
-    const d = Math.round(R.flip / TAU) * TAU - R.flip;
+    // losgelassen mit Schwung: den angefangenen Salto selbst zu Ende drehen
+    if (R.flipGoal === null && Math.abs(R.flipW) > 2.5) {
+      const goal = R.flipW > 0 ? Math.ceil(R.flip / TAU) : Math.floor(R.flip / TAU);
+      const back = Math.round(R.flip / TAU);
+      R.flipGoal = Math.abs(goal * TAU - R.flip) / 9 < predictAir(R) - 0.05 ? goal : back;
+    }
+    const d = (R.flipGoal ?? Math.round(R.flip / TAU)) * TAU - R.flip;
     if (Math.abs(d) < 1.25) R.flipW += (30 * d - 9 * R.flipW) * dt;
+    else if (R.flipGoal !== null) R.flipW += (Math.sign(d) * clamp(Math.abs(d) / Math.max(0.2, predictAir(R) - 0.35), 6.6, 9.5) - R.flipW) * Math.min(1, dt * 9);
     else R.flipW *= 1 - 0.4 * dt;
   }
   R.spin += R.spinW * dt;
@@ -283,7 +302,7 @@ function stepAir(R, I, dt, ev) {
     R.grabW[k] += ((on ? 1 : 0) - R.grabW[k]) * Math.min(1, dt * 12);
     if (on && R.grabW[k] > 0.7) R.grabT[k] += dt;
   }
-  I.jump = false;
+  I.jump = false; I.flip = 0;
   if (!I.hold) R.spent = false; else R.spent = true;
 
   // Auf einer Rail aufsetzen
@@ -334,6 +353,7 @@ export function stepRider(R, I, dt, ev) {
   } else if (R.mode === 'air') stepAir(R, I, dt, ev);
   else if (R.mode === 'rail') stepRail(R, I, dt, ev);
   else stepCrash(R, I, dt, ev);
+  I.flip = 0;
   if (!R.done && R.s >= FINISH && R.mode !== 'air') {
     if (R.mode === 'rail') endRail(R, ev);
     R.done = true;

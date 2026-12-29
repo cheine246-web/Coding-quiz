@@ -4,7 +4,8 @@
 import { newRider, newInput, stepRider, botInput, trickItems, comboMult, streakMult, predictAir, nextKicker } from './sim.js';
 import { createView } from './render.js';
 import { loadRider } from './gfx/rider.js';
-import { FINISH } from './track.js';
+import { LEVEL, LEVELS, FINISH } from './track.js';
+import { createNet, Remote, packRider, cleanName, cleanCode, MAX_PLAYERS } from './net.js';
 import { createAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,19 +13,25 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const fmt = (n) => Math.round(n).toLocaleString('de-DE');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DT = 1 / 120;
-const MEDALS = [['🥉', 15000], ['🥈', 30000], ['🥇', 50000]];   // Test-Bot (Stärke 1.0) holt ca. 60.000
-const medalCount = (score) => MEDALS.filter(([, v]) => score >= v).length;
+const medalsOf = (level) => ['🥉', '🥈', '🥇'].map((m, i) => [m, level.medals[i]]);
+const MEDALS = medalsOf(LEVEL);                       // Test-Bot (Stärke 1.0) holt ca. 75.000
+const medalCount = (score, list = MEDALS) => list.filter(([, v]) => score >= v).length;
 const BOTS = [
   { name: 'Max', skill: 0.45, x: -4, lane: -3.2, drag: 1.03, color: '#e8272f' },
   { name: 'Lena', skill: 0.65, x: 4, lane: 2.6, drag: 1.0, color: '#a855f7' },
   { name: 'Kai', skill: 0.82, x: -8, lane: -2.0, drag: 0.98, color: '#16a34a' },
 ];
-const dotColor = (R) => (R.isPlayer ? '#ff6a00' : BOTS.find((b) => b.name === R.name).color);
+const LOOKS = BOTS.map((b) => ({ look: b.name, color: b.color }));       // Aussehen der Mitspieler
+const ME_COLOR = '#ff6a00';
 
 // ---------- Speicher ----------
 const KEY = 'gipfelking.v1';
-const store = { best: 0, scores: [], name: 'Fahrer', muted: false, music: true, seenHint2: false, quality: 'auto' };
+const store = { levels: {}, name: 'Fahrer', muted: false, music: true, seenHint2: false, flips: 0, quality: 'auto' };
 try { Object.assign(store, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { /* ohne Speicher spielbar */ }
+// frühere Fassung kannte nur eine Strecke
+if (store.best || store.scores) { store.levels.park = store.levels.park || { best: store.best || 0, scores: store.scores || [] }; delete store.best; delete store.scores; }
+for (const id of Object.keys(LEVELS)) store.levels[id] = Object.assign({ best: 0, scores: [] }, store.levels[id]);
+const mine = store.levels[LEVEL.id];
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* voll oder gesperrt */ } };
 
 const sfx = createAudio(store);
@@ -39,15 +46,27 @@ await Promise.race([
 await new Promise((r) => setTimeout(r, 60));
 let view;
 try { await loadRider(); view = await createView($('game'), store.quality, () => { if (store.quality !== 'low') { store.quality = 'low'; save(); location.reload(); } }); } catch (e) { $('loading').remove(); $('screen-menu').classList.remove('active'); $('nogl').classList.add('active'); throw e; }
-const game = { state: 'menu', time: 0, finishT: 0, cheer: 0, autopilot: 0 };
+const game = { state: 'menu', time: 0, finishT: 0, cheer: 0, autopilot: 0, count: 0, overlay: false, slow: 1, slowT: 0, slowReady: 0, sendT: 0 };
 const input = newInput();
 const botIn = [newInput(), newInput(), newInput()];
 let riders = [], events = [];
+let race = null;            // Online-Rennen: { others: [{ slot, name, color, R, remote, score, done, left }], final }
 const player = () => riders[0];
 
-function setupRiders(withBots) {
-  const me = newRider({ isPlayer: true, name: 'Du', skill: 0.8 });
-  riders = [me, ...(withBots ? BOTS.map((b) => newRider({ name: b.name, skill: b.skill, x: b.x, lane: b.lane, drag: b.drag })) : [])];
+// Eigene Fahrer: 'bots' (Solo-Rennen), 'net' (Freunde) oder nur ich (Menü)
+function setupRiders(kind) {
+  const me = newRider({ isPlayer: true, name: 'Du', skill: 0.8, color: ME_COLOR });
+  riders = [me];
+  if (kind === 'bots') for (const b of BOTS) riders.push(newRider({ name: b.name, skill: b.skill, x: b.x, lane: b.lane, drag: b.drag, color: b.color }));
+  if (kind === 'net') {
+    const lane = (slot) => (slot - 1.5) * 3.2;
+    me.x = lane(net.room.me);
+    for (const o of race.others) {
+      o.R = newRider({ name: o.name, look: o.look, color: o.color, x: lane(o.slot) });
+      o.remote = new Remote(o.R);
+      riders.push(o.R);
+    }
+  }
   view.setRiders(riders);
   view.snap(me);
 }
@@ -63,24 +82,25 @@ function popup(text, cls = '') {
   setTimeout(() => d.remove(), 1500);
   while ($('popups').children.length > 5) $('popups').firstChild.remove();
 }
+// wer vor dem Ziel aussteigt, steht hinten
+const byScore = (a, b) => !!(a.left && !a.done) - !!(b.left && !b.done) || b.score - a.score;
+const rankRow = (r, i) => '<div class="br' + (r.isPlayer ? ' me' : '') + (r.left ? ' gone' : '') + '"><span class="dot-c" style="background:' + r.color + '"></span>' + (i + 1) + '. ' + esc(r.name) + (r.note ? '<span class="wait">' + r.note + '</span>' : '') + '<b>' + fmt(r.score) + '</b></div>';
 function updateHud(dt) {
   const R = player();
   set('score', Math.round(R.score), (v) => { $('score').textContent = fmt(v); });
-  set('best', Math.max(store.best, Math.round(R.score)), (v) => { $('best').textContent = fmt(v); });
+  set('best', Math.max(mine.best, Math.round(R.score)), (v) => { $('best').textContent = fmt(v); });
   const next = MEDALS[medalCount(R.score)];
   set('goal', next ? 'ZIEL ' + next[0] + ' ' + fmt(next[1]) : '🥇 GOLD GEHOLT!', (v) => { $('goal').textContent = v; });
   set('bar', Math.round(clamp(R.s / FINISH, 0, 1) * 200), (v) => { $('bar').style.width = v / 2 + '%'; });
   riders.forEach((r, i) => {
     if (!i) return;
-    const el = $('progress').querySelector('[data-n="' + r.name + '"]');
+    const el = $('progress').querySelector('[data-n="' + i + '"]');
     if (el) el.style.left = clamp(r.s / FINISH, 0, 1) * 100 + '%';
   });
   set('speed', Math.round(R.v * 3.6), (v) => { $('speed').textContent = v + ' km/h'; });
   set('streak', R.streak, (v) => { $('streak').textContent = v ? '🔥 STREAK ×' + streakMult(R).toFixed(1) : ''; });
-  const rank = riders.slice().sort((a, b) => b.score - a.score);
-  set('board', rank.map((r) => r.name + Math.round(r.score)).join(), () => {
-    $('board').innerHTML = rank.map((r, i) => '<div class="br' + (r.isPlayer ? ' me' : '') + '"><span class="dot-c" style="background:' + dotColor(r) + '"></span>' + (i + 1) + '. ' + r.name + '<b>' + fmt(r.score) + '</b></div>').join('');
-  });
+  const rank = riders.slice().sort(byScore);
+  set('board', rank.map((r) => r.name + Math.round(r.score) + !!r.left).join(), () => { $('board').innerHTML = rank.map(rankRow).join(''); });
   // Live-Combo, Warnung, Absprung-Hinweis
   let chips = '', warn = false, cue = 0;
   if (R.mode === 'air') {
@@ -89,6 +109,7 @@ function updateHud(dt) {
     if (items.length > 1) chips += '<span class="chip mult">COMBO ×' + comboMult(items.length).toFixed(1) + '</span>';
     hud.predT -= dt;
     if (hud.predT <= 0) { hud.predT = 0.08; hud.airLeft = predictAir(R); }
+    if (store.flips < 2 && !R.done && Math.abs(R.flip) < 0.5 && R.airT > 0.15 && hud.airLeft > 0.95) cue = 5;       // so lange, bis man es kann
     warn = hud.airLeft < 0.45 && Object.values(R.grabW).some((w) => w > 0.4);
   } else if (R.mode === 'rail') {
     chips = '<span class="chip">' + (R.board ? 'Boardslide ' : 'Grind ') + '+' + fmt(R.railPts) + '</span>';
@@ -103,16 +124,28 @@ function updateHud(dt) {
   set('chips', chips, (v) => { $('combo').innerHTML = v; });
   set('warn', warn, (v) => $('warn').classList.toggle('hidden', !v));
   set('cue', cue, (v) => {
-    $('cue').classList.toggle('hidden', !v); $('cue').classList.toggle('armed', v === 2 || v === 3); $('cue').classList.toggle('calm', v === 4);
-    $('cue').textContent = ['', 'SPRUNG HALTEN', 'LOSLASSEN!', '✓', 'HALTEN …'][v];
+    $('cue').classList.toggle('hidden', !v); $('cue').classList.toggle('armed', v === 2 || v === 3); $('cue').classList.toggle('calm', v === 4); $('cue').classList.toggle('tip', v === 5);
+    $('cue').textContent = ['', 'SPRUNG HALTEN', 'LOSLASSEN!', '✓', 'HALTEN …', touch ? 'KNOPF TIPPEN ODER STICK ↓ = BACKFLIP' : 'LEERTASTE ODER ↓ = BACKFLIP'][v];
     $('btn-jump').classList.toggle('call', v === 1); $('btn-jump').classList.toggle('now', v === 2);
   });
   set('air', R.mode === 'air', (v) => {
     $('controls').classList.toggle('air', v);
     const t = v ? ['FRONTFLIP', 'BACKFLIP'] : ['TEMPO', 'BREMSE'];
     stickL.el.querySelector('.up').textContent = t[0]; stickL.el.querySelector('.down').textContent = t[1];
+    $('btn-jump').children[0].textContent = v ? 'BACKFLIP' : 'SPRUNG'; $('btn-jump').children[1].textContent = v ? 'tippen' : 'halten';
   });
   set('charge', Math.round((R.held ? R.charge : 0) * 40), (v) => $('btn-jump').style.setProperty('--c', v / 40));
+}
+
+// Schneespritzer auf der Linse nach einem Sturz
+function lensSnow() {
+  const el = $('lens'), rnd = (a, b) => a + Math.random() * (b - a);
+  el.style.backgroundImage = Array.from({ length: 26 }, () => {
+    const r = rnd(5, 34), a = rnd(0.45, 0.9).toFixed(2);
+    return 'radial-gradient(ellipse ' + (r * rnd(0.8, 1.4)).toFixed() + 'px ' + r.toFixed() + 'px at ' + rnd(0, 100).toFixed(1) + '% ' + rnd(0, 100).toFixed(1) + '%, rgba(244,249,255,' + a + ') 0 35%, rgba(232,242,255,' + (a * 0.4).toFixed(2) + ') 70%, transparent)';
+  }).join(',');
+  el.classList.add('on');
+  setTimeout(() => el.classList.remove('on'), 120);
 }
 
 // ---------- Ereignisse aus der Simulation ----------
@@ -123,7 +156,7 @@ function handle(e) {
   switch (e.type) {
     case 'pop':
       popup(e.perfect ? 'PERFECT POP!  +100' : e.late ? 'SPÄT LOSGELASSEN' : 'POP!', e.perfect ? 'lime' : e.late ? 'yellow' : 'cyan');
-      sfx.play('pop', e.perfect ? 1 : 0.7); if (e.perfect) { sfx.notes(2, 0.25); buzz(15); }
+      sfx.play('pop', e.perfect ? 1 : 0.7); if (e.perfect) { sfx.notes(2, 0.25); buzz(15); view.flames(R.s, R.x); }
       break;
     case 'nopop': popup('KEIN ABSPRUNG!', 'yellow'); break;
     case 'early': popup('ZU FRÜH!', 'yellow'); break;
@@ -133,6 +166,8 @@ function handle(e) {
     case 'land':
       view.burst(R.x, R.y, z, clamp(Math.round(e.airT * 26), 10, 50), 4 + e.airT * 2);
       view.shake(clamp(e.airT * 0.3, 0.1, 0.7));
+      if (e.airT > 0.7) view.ring(R.x, R.y, z, 1.6 + e.airT * 1.5);
+      game.slowT = 0;
       sfx.land(clamp(e.airT / 2.5, 0, 1));
       buzz(20);
       if (e.total) {
@@ -140,6 +175,8 @@ function handle(e) {
         if (e.mult > 1) popup('COMBO ×' + e.mult.toFixed(1), 'lime');
         popup('+' + fmt(e.total), 'total');
         if (e.perfect) popup('PERFECT LANDING!', 'pink');
+        if (e.boost > 0) sfx.play('swish1', 0.7, 0.62);
+        if (e.items.some((i) => i.name.endsWith('flip'))) { store.flips++; save(); }
         game.cheer = 1;
         sfx.notes(clamp(e.items.length + (e.perfect ? 2 : 1), 2, 5));
         if (e.total >= 2500) sfx.play('cheer', 0.45);
@@ -147,13 +184,15 @@ function handle(e) {
       break;
     case 'crash':
       popup(e.reason, 'bad');
-      view.burst(R.x, R.y, z, 60, 9); view.shake(1.2);
+      view.burst(R.x, R.y, z, 60, 9); view.shake(1.2); lensSnow(); game.slowT = 0;
       sfx.play('crash', 0.9);
       buzz([60, 40, 120]);
       break;
     case 'finish':
       $('banner').textContent = 'ZIEL!'; $('banner').classList.remove('hidden');
       game.finishT = 0; game.cheer = 1.5; sfx.notes(5, 0.4); sfx.play('cheer', 0.8);
+      view.celebrate(true);
+      for (let i = 0; i < 6; i++) sfx.play('land1', 0.35, 0.55, 0.35 + i * 0.42);
       break;
     default:
   }
@@ -165,7 +204,7 @@ function step() {
   if (game.state === 'menu' || game.state === 'over' || game.autopilot) botInput(me, input);
   if (me.done && game.state === 'play') { input.x = 0; input.y = 0; input.grab = null; input.jump = false; input.hold = false; }
   stepRider(me, input, DT, events);
-  for (let i = 1; i < riders.length; i++) {
+  for (let i = 1; i < riders.length && !race; i++) {
     botInput(riders[i], botIn[i - 1]);
     stepRider(riders[i], botIn[i - 1], DT, events);
   }
@@ -175,7 +214,7 @@ function step() {
 }
 
 // ---------- Screens & Ablauf ----------
-const screens = ['menu', 'howto', 'scores', 'pause', 'over'];
+const screens = ['menu', 'net', 'howto', 'scores', 'pause', 'over'];
 const show = (name) => screens.forEach((s) => $('screen-' + s).classList.toggle('active', s === name));
 function playUI(on) {
   for (const id of ['hud', 'controls']) $(id).classList.toggle('hidden', !on);
@@ -184,39 +223,54 @@ function playUI(on) {
   $('combo').innerHTML = ''; $('popups').innerHTML = '';
 }
 function updateMenu() {
-  $('menu-best').textContent = fmt(store.best);
-  $('menu-medals').textContent = MEDALS.slice(0, medalCount(store.best)).map((m) => m[0]).join('');
+  $('menu-best').textContent = fmt(mine.best);
+  $('menu-medals').textContent = '';
+  $('levels').innerHTML = Object.values(LEVELS).map((l) => {
+    const list = medalsOf(l), n = medalCount(store.levels[l.id].best, list);
+    return '<button class="level' + (l === LEVEL ? ' on' : '') + '" data-id="' + l.id + '" aria-pressed="' + (l === LEVEL) + '"><em>' + (n ? list[n - 1][0] : '') + '</em><b>' + l.name + '</b><i>' + l.sub + '</i></button>';
+  }).join('');
 }
+// Andere Strecke = andere Welt: Seite mit der neuen Map laden
+function chooseLevel(id) {
+  if (id === LEVEL.id) return;
+  try { localStorage.setItem('gipfelking.map', id); } catch (e) { /* gilt dann nur für dieses Mal */ }
+  document.querySelectorAll('.level').forEach((b) => { b.classList.toggle('on', b.dataset.id === id); }); $('btn-start').disabled = true; $('btn-start').textContent = 'LÄDT …';
+  location.href = location.pathname + '?map=' + id;
+}
+$('levels').addEventListener('click', (e) => { const b = e.target.closest('.level'); if (b) { sfx.init(); sfx.click(); chooseLevel(b.dataset.id); } });
+
+const startSolo = () => { race = null; startGame(); };
 function startGame() {
   sfx.init(); sfx.music(1); goLandscape();
   releaseAll();
-  setupRiders(true);
-  game.state = 'play'; game.finishT = 0; game.cheer = 0;
+  setupRiders(race ? 'net' : 'bots');
+  Object.assign(game, { state: 'play', finishT: 0, cheer: 0, count: race ? 3.6 : 0, overlay: false, slow: 1, slowT: 0, slowReady: 0, sendT: 0 });
   hud.last = {}; hud.airLeft = 9;
   $('progress').querySelectorAll('.dot').forEach((d) => d.remove());
-  for (const r of riders.slice(1)) {
+  riders.forEach((r, i) => {
+    if (!i) return;
     const d = document.createElement('span');
-    d.className = 'dot'; d.dataset.n = r.name; d.style.background = dotColor(r);
+    d.className = 'dot'; d.dataset.n = i; d.style.background = r.color;
     $('progress').appendChild(d);
-  }
+  });
   $('banner').classList.add('hidden'); $('popups').innerHTML = '';
   show(null); playUI(true); updateHud(0);
   if (!store.seenHint2) {
-    $('hint').innerHTML = 'Links <b>lenken</b> · Rechts <b>SPRUNG halten</b> = Schwung laden, an der Kante <b>loslassen</b><br>In der Luft: Stick = <b>drehen</b>, Knöpfe rechts = <b>Grabs</b>';
+    $('hint').innerHTML = 'Links <b>lenken</b> · Rechts <b>SPRUNG halten</b> = Schwung laden, an der Kante <b>loslassen</b><br>In der Luft: Stick = <b>drehen</b>, großer Knopf = <b>Backflip</b>, kleine Knöpfe = <b>Grabs</b>';
     $('hint').classList.remove('hidden');
     setTimeout(() => $('hint').classList.add('hidden'), 9000);
     store.seenHint2 = true; save();
   }
 }
 function renderScores(target, limit, highlight) {
-  const list = store.scores.slice(0, limit);
+  const list = mine.scores.slice(0, limit);
   if (!list.length) { target.innerHTML = '<div class="empty">Noch keine Einträge – ab auf den Berg!</div>'; return; }
   target.innerHTML = '<table>' + list.map((e, i) => '<tr class="' + (e.id === highlight ? 'me' : '') + '"><td>' + (i + 1) + '.</td><td>' +
     (e.id === highlight ? '<input class="name" maxlength="12" value="' + esc(e.name) + '">' : esc(e.name)) +
     '</td><td class="sc">' + fmt(e.score) + '</td></tr>').join('') + '</table>';
   const inp = target.querySelector('.name');
   if (inp) inp.addEventListener('input', () => {
-    const e = store.scores.find((x) => x.id === highlight);
+    const e = mine.scores.find((x) => x.id === highlight);
     if (e) { e.name = inp.value.slice(0, 12) || 'Fahrer'; store.name = e.name; save(); }
   });
 }
@@ -224,7 +278,7 @@ function endGame() {
   game.state = 'over';
   releaseAll(); playUI(false);
   // Bots, die noch unterwegs sind, im Schnelldurchlauf ins Ziel bringen
-  for (let n = 0; n < 120 * 200 && riders.some((r) => !r.done); n++) {
+  for (let n = 0; !race && n < 120 * 200 && riders.some((r) => !r.done); n++) {
     for (let i = 1; i < riders.length; i++) {
       if (riders[i].done) continue;
       botInput(riders[i], botIn[i - 1]);
@@ -233,45 +287,181 @@ function endGame() {
   }
   events.length = 0;
   const me = player(), score = Math.round(me.score), S = me.stats;
-  const rank = riders.slice().sort((a, b) => b.score - a.score);
+  if (race) race.final = packRider(me, input, game.time);
+  const rank = riders.slice().sort(byScore);
   const place = rank.indexOf(me) + 1;
-  const record = score > store.best, newMedal = medalCount(score) > medalCount(store.best);
+  const record = score > mine.best, newMedal = medalCount(score) > medalCount(mine.best);
   let id = null;
   if (score > 0) {
     id = Date.now();
-    store.scores.push({ id, score, name: store.name });
-    store.scores.sort((a, b) => b.score - a.score);
-    store.scores = store.scores.slice(0, 10);
+    mine.scores.push({ id, score, name: store.name });
+    mine.scores.sort((a, b) => b.score - a.score);
+    mine.scores = mine.scores.slice(0, 10);
   }
-  store.best = Math.max(store.best, score); save();
-  $('over-title').textContent = place === 1 ? '🏆 Sieg!' : '🏁 Platz ' + place + ' von ' + riders.length;
+  mine.best = Math.max(mine.best, score); save();
   $('over-score').textContent = fmt(score);
   $('over-badge').classList.toggle('hidden', !record);
   $('over-badge').textContent = newMedal ? '🏅 NEUE MEDAILLE!' : '🏆 NEUER REKORD!';
   $('over-medals').innerHTML = MEDALS.map(([icon, v]) => '<span class="medal' + (score >= v ? ' got' : '') + '">' + icon + ' ' + fmt(v) + '</span>').join('');
   $('over-stats').innerHTML = [['Sprünge', S.jumps], ['Beste Combo', fmt(S.bestCombo)], ['Perfect Pops', S.pops], ['Perfekte Landungen', S.perfect], ['Längste Luft', S.maxAir.toFixed(1) + ' s'], ['Stürze', S.crashes]]
     .map(([k, v]) => '<span>' + k + ' <b>' + v + '</b></span>').join('');
-  $('over-race').innerHTML = rank.map((r, i) => '<div class="br' + (r.isPlayer ? ' me' : '') + '"><span class="dot-c" style="background:' + dotColor(r) + '"></span>' + (i + 1) + '. ' + r.name + '<b>' + fmt(r.score) + '</b></div>').join('');
+  if (race) { race.mine = score; showNetResult(); } else showResult(rank, me);
   renderScores($('over-table'), 5, id);
   updateMenu(); show('over');
   if (place === 1 || record) sfx.play('cheer', 0.7);
   sfx.music(0.6);
-  setupRiders(false);
+  setupRiders();
 }
-function pause() { if (game.state === 'play') { releaseAll(); game.state = 'paused'; sfx.ride(null); sfx.music(0.35); show('pause'); } }
-function resume() { if (game.state === 'paused') { game.state = 'play'; sfx.music(1); show(null); } }
-function toMenu() { game.state = 'menu'; sfx.music(0.6); playUI(false); setupRiders(false); updateMenu(); show('menu'); }
+function showResult(rank, me, open = false) {
+  const place = rank.indexOf(me) + 1;
+  $('over-title').textContent = open ? '⏱ Zwischenstand' : place === 1 ? '🏆 Sieg!' : '🏁 Platz ' + place + ' von ' + rank.length;
+  $('over-race').innerHTML = rank.map(rankRow).join('');
+  $('btn-menu').textContent = race ? 'Zum Raum' : 'Menü';
+  const wait = race && (open || !net.room.host || !net.active);
+  $('btn-retry').disabled = !!wait;
+  $('btn-retry').textContent = !race ? '↺ NOCHMAL' : !net.active ? 'RAUM GESCHLOSSEN' : open ? 'WARTE AUF DIE ANDEREN …' : net.room.host ? '↺ NOCHMAL FÜR ALLE' : 'GASTGEBER STARTET …';
+}
+function showNetResult() {
+  const me = { isPlayer: true, name: 'Du', color: ME_COLOR, score: race.mine };
+  const others = race.others.map((o) => ({ name: o.name, color: o.color, score: o.score, left: o.left, done: o.done, note: o.left ? 'weg' : o.done ? '' : 'fährt noch …' }));
+  showResult([me, ...others].sort(byScore), me, race.others.some((o) => !o.left && !o.done));
+}
+function pause() {
+  if (game.state !== 'play') return;
+  releaseAll();
+  $('pause-net').classList.toggle('hidden', !race); $('btn-restart').classList.toggle('hidden', !!race);
+  $('btn-quit').textContent = race ? 'Rennen verlassen' : 'Menü';
+  // online läuft das Rennen weiter, nur das Menü liegt darüber
+  if (race) game.overlay = true; else { game.state = 'paused'; sfx.ride(null); }
+  sfx.music(0.35); show('pause');
+}
+function resume() {
+  if (game.overlay) { game.overlay = false; sfx.music(1); show(null); return; }
+  if (game.state === 'paused') { game.state = 'play'; sfx.music(1); show(null); }
+}
+function toMenu(screen = 'menu') { race = null; game.overlay = false; game.state = 'menu'; sfx.music(0.6); playUI(false); setupRiders(); updateMenu(); show(screen); }
+
+// ---------- Mehrspieler ----------
+const params = new URLSearchParams(location.search);
+let roomSize = 0;
+const net = createNet({
+  lobby: (room) => {
+    if (!room.host && room.map !== LEVEL.id) return switchTo(room);
+    if (room.players.length > roomSize) netMsg('');
+    roomSize = room.players.length;
+    renderRoom();
+    if (game.state === 'over' && race) showNetResult();
+  },
+  go: (players) => {
+    const others = players.filter((p) => p.slot !== net.room.me && p.playing);
+    race = { mine: 0, others: others.map((p, i) => ({ slot: p.slot, name: p.name, ...LOOKS[i % LOOKS.length], score: 0, done: false, left: false })) };
+    netMsg('');
+    startGame();
+  },
+  state: (slot, d) => {
+    const o = race && race.others.find((q) => q.slot === slot);
+    if (!o) return;
+    if (game.state === 'play') o.remote.push(d, performance.now() / 1000);
+    o.score = d[15]; o.done = !!(d[14] & 8);
+  },
+  left: (slot, name) => {
+    const o = race && race.others.find((q) => q.slot === slot);
+    if (o) { o.left = true; o.R.left = true; if (game.state === 'play') popup(name + ' ist weg', 'yellow'); }
+    else netMsg(name + ' hat den Raum verlassen.');
+  },
+  closed: (why) => {
+    if (race) for (const o of race.others) { if (!o.done) { o.left = true; o.R.left = true; } }
+    netMsg(why); renderRoom();
+    if (game.state === 'play') popup('VERBINDUNG WEG', 'bad'); else if (game.state === 'over' && race) showNetResult();
+  },
+});
+const netMsg = (t) => { $('net-msg').textContent = t; };
+// Der Gastgeber fährt auf einer anderen Strecke: dorthin wechseln und wieder beitreten
+function switchTo(room) {
+  const { map, code } = room;
+  net.leave();
+  if (!Object.hasOwn(LEVELS, map)) return netMsg('Eure Spielversionen passen nicht zusammen. Bitte beide die Seite neu laden.');
+  netMsg('Strecke ' + LEVELS[map].name + ' wird geladen …');
+  setTimeout(() => location.replace(location.pathname + '?map=' + map + '&raum=' + code), 600);
+}
+function renderRoom() {
+  const room = net.room, on = net.active;
+  $('net-setup').classList.toggle('hidden', on); $('net-room').classList.toggle('hidden', !on);
+  $('btn-net-back').textContent = on ? 'Raum verlassen' : 'Zurück';
+  if (!on) return;
+  $('room-code').textContent = room.code; $('room-map').textContent = 'Strecke: ' + LEVEL.name;
+  const rows = room.players.map((p) => {
+    const mark = p.slot === 0 ? 'Gastgeber' : room.racing && p.playing ? 'fährt' : p.ready ? '✓ bereit' : 'wartet';
+    return '<div class="br' + (p.ready || p.slot === 0 ? ' ok' : '') + '">' + esc(p.name) + (p.slot === room.me ? ' (du)' : '') + '<b>' + mark + '</b></div>';
+  });
+  while (rows.length < MAX_PLAYERS) rows.push('<div class="br free">– frei –</div>');
+  $('room-players').innerHTML = rows.join('');
+  const me = room.players.find((p) => p.slot === room.me), go = $('btn-go');
+  go.classList.toggle('alt', !room.host && !!(me && me.ready));
+  if (room.racing) { go.disabled = true; go.textContent = 'RENNEN LÄUFT …'; }
+  else if (room.host) { go.disabled = room.players.length < 2; go.textContent = go.disabled ? 'WARTE AUF FREUNDE …' : 'RENNEN STARTEN'; }
+  else { go.disabled = false; go.textContent = me && me.ready ? '✓ BEREIT' : 'ICH BIN BEREIT'; }
+}
+async function connect(fn, wait) {
+  if ($('btn-host').disabled) return;
+  store.name = cleanName($('net-name').value); $('net-name').value = store.name; save();
+  for (const id of ['btn-host', 'btn-join']) $(id).disabled = true;
+  netMsg(wait);
+  try { await fn(); netMsg(''); } catch (e) { netMsg(e.message); }
+  for (const id of ['btn-host', 'btn-join']) $(id).disabled = false;
+  renderRoom();
+}
+function joinRoom() {
+  const code = cleanCode($('net-code').value);
+  $('net-code').value = code;
+  if (code.length !== 5) return netMsg('Der Raumcode hat fünf Buchstaben.');
+  return connect(() => net.join(code, store.name), 'Verbinde …');
+}
+async function invite() {
+  const url = location.origin + location.pathname + '?map=' + LEVEL.id + '&raum=' + net.room.code;
+  const msg = { title: 'Gipfel King', text: 'Fahr mit mir! Raumcode: ' + net.room.code, url };
+  try {
+    if (navigator.share) await navigator.share(msg); else { await navigator.clipboard.writeText(url); netMsg('Link kopiert, jetzt an deine Freunde schicken.'); }
+  } catch (e) { if (e.name !== 'AbortError') netMsg(url); }
+}
+// Positionen senden; nach dem Ziel den Endstand wiederholen, bis alle fertig sind
+function netTick(dt) {
+  if (!race) return;
+  game.sendT -= dt;
+  if (game.sendT > 0) return;
+  if (game.state === 'play') { game.sendT = 1 / 15; net.state(packRider(player(), input, performance.now() / 1000)); }
+  else if (game.state === 'over') {
+    game.sendT = 0.5;
+    race.final[0] = Math.round(performance.now()) / 1000; net.state(race.final);
+    showNetResult();
+  }
+}
 
 const click = (id, fn) => $(id).addEventListener('click', () => { sfx.init(); sfx.click(); fn(); });
-click('btn-start', startGame);
-click('btn-retry', startGame);
-click('btn-restart', startGame);
+click('btn-start', startSolo);
+click('btn-retry', () => { if (race) net.start(); else startSolo(); });
+click('btn-restart', startSolo);
+click('btn-net', () => { $('net-name').value = store.name; renderRoom(); show('net'); });
+click('btn-host', () => connect(() => net.host(store.name, LEVEL.id), 'Raum wird geöffnet …'));
+click('btn-join', joinRoom);
+click('btn-share', invite);
+click('btn-go', () => {
+  if (net.room.host) return net.start();
+  goLandscape();                                     // die Berührung für Vollbild und Ton nutzen
+  const me = net.room.players.find((p) => p.slot === net.room.me);
+  net.ready(!(me && me.ready));
+});
+const leaveRoom = () => { net.leave(); netMsg(''); renderRoom(); if (params.has('raum')) { params.delete('raum'); history.replaceState(null, '', '?map=' + LEVEL.id); } };
+click('btn-net-back', () => { if (net.active) leaveRoom(); else { netMsg(''); show('menu'); } });
+$('net-code').addEventListener('input', (e) => { e.target.value = cleanCode(e.target.value); });
+$('net-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
+window.addEventListener('pagehide', () => net.leave());
 click('btn-resume', resume);
-click('btn-quit', toMenu);
-click('btn-menu', toMenu);
+click('btn-quit', () => { if (race) leaveRoom(); toMenu(); });
+click('btn-menu', () => { const back = race && net.active; toMenu(back ? 'net' : 'menu'); if (back) renderRoom(); });
 click('btn-pause', pause);
 click('btn-howto', () => show('howto'));
-click('btn-scores', () => { renderScores($('scores-list'), 10); show('scores'); });
+click('btn-scores', () => { $('scores-map').textContent = LEVEL.name; renderScores($('scores-list'), 10); show('scores'); });
 const soundLabel = () => {
   $('btn-sound').textContent = 'Effekte: ' + (store.muted ? 'Aus' : 'An');
   for (const id of ['btn-music', 'btn-music2']) $(id).textContent = 'Musik: ' + (store.music ? 'An' : 'Aus');
@@ -306,7 +496,7 @@ async function goLandscape() {
 function checkRotate() {
   const need = touch && !portraitOk && window.innerHeight > window.innerWidth * 1.05;
   $('rotate').classList.toggle('hidden', !need);
-  if (need) pause();
+  if (need && !race) pause();
 }
 $('btn-rotate').classList.toggle('hidden', !canLock);
 click('btn-rotate', goLandscape);
@@ -345,6 +535,11 @@ function hit(x, y) {
   }
   return best;
 }
+// In der Luft ist der große Knopf der Salto-Knopf
+function tapFlip(x, y) {
+  const r = $('btn-jump').getBoundingClientRect();
+  if (player().mode === 'air' && Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2) < r.width * 0.68) { input.flip = 1; sfx.swish(0.5); }
+}
 function applyPad() {
   const vals = [...fingers.values()];
   setHold(vals.includes('jump'));
@@ -367,6 +562,7 @@ zoneR.addEventListener('pointerdown', (e) => {
   e.preventDefault(); sfx.init(); $('hint').classList.add('hidden');
   try { zoneR.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   fingers.set(e.pointerId, hit(e.clientX, e.clientY)); applyPad();
+  if (fingers.get(e.pointerId) === 'jump') tapFlip(e.clientX, e.clientY);
 });
 zoneR.addEventListener('pointermove', (e) => {
   if (!fingers.has(e.pointerId)) return;
@@ -418,7 +614,7 @@ function keyAxes() {
 function releaseAll() {
   keys.clear(); grabKeys = [];
   fingers.clear(); setHold(false); setGrab(null);
-  input.x = 0; input.y = 0; input.jump = false;
+  input.x = 0; input.y = 0; input.jump = false; input.flip = 0;
   if (player()) { player().held = false; player().charge = 0; }      // Pause darf keinen Sprung auslösen
   if (stickL.id !== null) release(stickL, onLeft);
 }
@@ -426,11 +622,11 @@ window.addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
   sfx.init();
-  if (k === 'p' || k === 'escape') { if (game.state === 'play') pause(); else resume(); return; }
-  if (game.state !== 'play') return;
+  if (k === 'p' || k === 'escape') { if (game.state === 'play' && !game.overlay) pause(); else resume(); return; }
+  if (game.state !== 'play' || game.overlay) return;
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
   if (e.repeat) return;
-  if (k === ' ') { setHold(true); return; }
+  if (k === ' ') { if (player().mode === 'air') { input.flip = 1; sfx.swish(0.5); } setHold(true); return; }
   if (GRAB_MAP[k]) { grabKeys.push(k); setGrab(GRAB_MAP[k]); return; }
   keys.add(k); keyAxes();
 });
@@ -441,8 +637,8 @@ window.addEventListener('keyup', (e) => {
   if (keys.delete(k)) keyAxes();
 });
 // das Umschalten ins Vollbild kann kurz den Fokus nehmen: dann nicht pausieren
-window.addEventListener('blur', () => { if (performance.now() - startedAt > 1500) { releaseAll(); pause(); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); pause(); } sfx.apply(); });
+window.addEventListener('blur', () => { if (performance.now() - startedAt > 1500) { releaseAll(); if (!race) pause(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); if (!race) pause(); } sfx.apply(); });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- Schleife ----------
@@ -459,30 +655,61 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = clamp((now - last) / 1000, 0, 0.05);      // der erste Zeitstempel kann vor "last" liegen
   last = now;
+  const me = player();
+  // Zeitlupe bei großen Tricks (nur allein, online müssen alle Uhren gleich laufen)
+  if (game.state === 'play' && !race) {
+    game.slowReady -= dt; game.slowT -= dt;
+    if (me.mode === 'air' && game.slowReady <= 0 && me.vy < 2 && me.vy > -3 && me.airT + hud.airLeft > 1.6 && hud.airLeft > 0.6 && (Math.abs(me.flip) > 2.2 || Math.abs(me.spin) > 7)) { game.slowT = 0.75; game.slowReady = 10; }
+  } else game.slowT = 0;
+  const slowing = game.slowT > 0 && me.mode === 'air';
+  game.slow += ((slowing ? 0.34 : 1) - game.slow) * Math.min(1, dt * 11);
+  const sdt = dt * game.slow;
   if (game.state !== 'paused') {
-    game.time += dt;
-    acc += dt;
-    for (let n = 0; acc >= DT && n < 8; n++) { step(); acc -= DT; }
-    if (acc >= DT) acc = 0;
+    game.time += sdt;
+    if (game.count > 0 && game.state === 'play') {
+      const was = Math.ceil(game.count - 0.6);
+      game.count -= dt;
+      const n = Math.ceil(game.count - 0.6);
+      if (n !== was || !hud.last.count) {
+        hud.last.count = 1;
+        const b = $('banner'); b.textContent = n > 0 ? n : 'LOS!'; b.classList.remove('hidden', 'count'); void b.offsetWidth; b.classList.add('count');
+        sfx.notes(n > 0 ? 1 : 4, 0.35);
+      }
+      if (game.count <= 0) { $('banner').classList.add('hidden'); $('banner').classList.remove('count'); }
+    }
+    if (game.count <= 0.6) {
+      acc += sdt;
+      for (let n = 0; acc >= DT && n < 8; n++) { step(); acc -= DT; }
+      if (acc >= DT) acc = 0;
+    } else acc = 0;
+    if (race && game.state === 'play') for (const o of race.others) if (!o.left) o.remote.update(now / 1000, dt);
+    netTick(dt);
     game.cheer = Math.max(0, game.cheer - dt * 0.5);
-    const me = player();
-    if (game.state !== 'play' && me.done) setupRiders(false);   // Demo-Fahrt von vorn
+    const cur = player();
+    if (game.state !== 'play' && cur.done) setupRiders();   // Demo-Fahrt von vorn
     if (game.state === 'play') {
       updateHud(dt);
-      sfx.ride(me.done && me.v < 1 ? null : me);
+      sfx.ride(cur.done && cur.v < 1 ? null : cur);
     } else sfx.ride(null);
   }
-  view.update(riders, game.state === 'paused' ? 0 : dt, game.time, game.cheer, game.state === 'menu' ? 'menu' : game.state === 'over' || (game.state === 'play' && player().done) ? 'finish' : false);
+  const cine = game.state === 'menu' ? 'menu' : game.state === 'over' || (game.state === 'play' && player().done) ? 'finish' : false;
+  const focus = game.state === 'paused' ? 1 : game.state === 'over' ? 0.9 : cine === 'finish' ? 0.45 : cine === 'menu' ? 0.55 : slowing ? 0.7 : 0;
+  view.update(riders, game.state === 'paused' ? 0 : sdt, game.time, game.cheer, cine, focus);
 }
 
-setupRiders(false);
+setupRiders();
 resize();
 updateMenu();
 soundLabel();
 requestAnimationFrame(frame);
 $('loading').classList.add('done');
 setTimeout(() => $('loading').remove(), 700);
+// Einladung geöffnet: direkt in den Raum
+if (cleanCode(params.get('raum')).length === 5) {
+  $('net-name').value = store.name; $('net-code').value = cleanCode(params.get('raum'));
+  renderRoom(); show('net'); joinRoom();
+}
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // Debug / Tests
-window.GK = { view, sfx, game, input, step, startGame, store, get riders() { return riders; } };
+window.GK = { view, sfx, game, input, step, startGame, store, net, get race() { return race; }, get riders() { return riders; } };

@@ -33,6 +33,7 @@
       <div id="board"></div>
     </div>
   </div>
+  <div id="lens"></div>
   <div id="combo"></div>
   <div id="popups"></div>
   <div id="warn" class="hidden">LOSLASSEN!</div>
@@ -69,8 +70,8 @@
     <div class="menu">
       <div class="kicker">FREESTYLE SNOWBOARDING</div>
       <h1>GIPFEL <span>KING</span></h1>
-      <p>Eine Abfahrt, acht Kicker, vier Rails, drei Gegner. Wer die meisten Punkte holt, gewinnt.</p>
-      <button id="btn-start" class="big">ABFAHRT STARTEN</button>
+      <div id="levels"></div>
+      <div class="starts"><button id="btn-start" class="big">STARTEN</button><button id="btn-net" class="big alt">MIT FREUNDEN</button></div>
       <div class="row">
         <button id="btn-howto" class="small">Steuerung &amp; Tricks</button>
         <button id="btn-scores" class="small">Highscores</button>
@@ -82,6 +83,42 @@
     </div>
   </div>
 
+  <div id="screen-net" class="screen">
+    <div class="panel net">
+      <h2>Mit Freunden fahren</h2>
+      <div id="net-setup">
+        <label class="field">Dein Name <input id="net-name" maxlength="12" autocomplete="off" spellcheck="false" /></label>
+        <div class="split">
+          <div class="col center">
+            <h3>Neues Rennen</h3>
+            <p>Raum öffnen und den Code an bis zu drei Freunde schicken.</p>
+            <button id="btn-host" class="big">RAUM ÖFFNEN</button>
+          </div>
+          <div class="col center">
+            <h3>Mitfahren</h3>
+            <input id="net-code" class="code" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Raumcode" />
+            <button id="btn-join" class="big alt">BEITRETEN</button>
+          </div>
+        </div>
+      </div>
+      <div id="net-room" class="split hidden">
+        <div class="col center">
+          <h3>Raumcode</h3>
+          <div id="room-code"></div>
+          <div id="room-map"></div>
+          <button id="btn-share" class="small">Einladung teilen</button>
+        </div>
+        <div class="col center">
+          <h3>Fahrer</h3>
+          <div id="room-players"></div>
+          <button id="btn-go" class="big">RENNEN STARTEN</button>
+        </div>
+      </div>
+      <div id="net-msg" role="status"></div>
+      <div class="row"><button id="btn-net-back" class="small">Zurück</button></div>
+    </div>
+  </div>
+
   <div id="screen-howto" class="screen">
     <div class="panel">
       <h2>Steuerung &amp; Tricks</h2>
@@ -89,19 +126,20 @@
         <li><b>Stick links</b>: ← → lenken, ↑ Tempohocke (schneller), ↓ bremsen.</li>
         <li><b>SPRUNG rechts halten</b> = in die Knie gehen und Schwung laden. <b>Loslassen = springen.</b></li>
         <li><b>Am Kicker</b> erst kurz vor der blauen Kante loslassen. Ganz knapp = <b>Perfect Pop</b> (+100, höher).</li>
-        <li><b>In der Luft</b>: Stick ← → drehen (180 bis 1080). Stick einmal zur Mitte, dann ↓ Backflip oder ↑ Frontflip.</li>
+        <li><b>In der Luft</b>: Stick ← → drehen (180 bis 1080).</li>
+        <li><b>Backflip</b>: in der Luft einmal auf den großen Knopf tippen oder den Stick kurz nach ↓ ziehen. <b>Frontflip</b>: Stick kurz nach ↑. Der Salto dreht sich von allein zu Ende, zweimal = Double.</li>
         <li><b>Grab-Knöpfe</b> in der Luft halten: Method 500 · Tail 350 · Melon 250 · Indy 150. <u>Vor der Landung loslassen!</u></li>
         <li><b>Rails</b>: drauffahren oder draufspringen (+200). Stick zur Seite = Boardslide, SPRUNG = abspringen.</li>
-        <li>Mehrere Tricks in einem Sprung = <b>Combo</b>. Gerade landen baut den <b>Streak</b> auf.</li>
+        <li>Mehrere Tricks in einem Sprung = <b>Combo</b>. Gerade landen baut den <b>Streak</b> auf und gibt einen <b>Tempo-Schub</b>.</li>
       </ul>
-      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste halten und loslassen = Sprung · I J K L Grabs · P Pause</p>
+      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste halten und loslassen = Sprung, in der Luft = Backflip · I J K L Grabs · P Pause</p>
       <button class="big" data-goto="menu">OK</button>
     </div>
   </div>
 
   <div id="screen-scores" class="screen">
     <div class="panel narrow">
-      <h2>Highscores</h2>
+      <h2>Highscores <span id="scores-map"></span></h2>
       <div id="scores-list"></div>
       <button class="big" data-goto="menu">ZURÜCK</button>
     </div>
@@ -110,6 +148,7 @@
   <div id="screen-pause" class="screen">
     <div class="panel narrow center">
       <h2>Pause</h2>
+      <p id="pause-net" class="hidden">Die anderen fahren weiter!</p>
       <button id="btn-resume" class="big">▶ WEITER</button>
       <div class="row"><button id="btn-restart" class="small">↺ Neustart</button><button id="btn-music2" class="small">Musik: An</button><button id="btn-quit" class="small">Menü</button></div>
     </div>

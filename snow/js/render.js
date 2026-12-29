@@ -2,7 +2,8 @@
 // 3D-Darstellung. Welt: x = quer, y = Höhe, z = -s (bergab nach vorn).
 // =====================================================================
 import * as THREE from '../vendor/three.min.js';
-import { FINISH, groundHeight } from './track.js';
+import { FINISH, HALF_WIDTH, KICKERS, SLOPE, groundHeight } from './track.js';
+import { NIGHT } from './gfx/light.js';
 import { SUN_DIR, SUN_COLOR, SUN_POWER, HAZE } from './gfx/sky.js';
 import { loadWorld } from './gfx/world.js';
 import { buildTerrain, createTracks, shadeMap } from './gfx/terrain.js';
@@ -35,8 +36,8 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
   const world = await loadWorld(renderer, !!q.small), sky = world.sky;
   scene.add(sky.dome);
   scene.environment = sky.env;
-  scene.environmentIntensity = 0.68;
-  scene.fog = new THREE.FogExp2(HAZE.clone(), 0.00048);
+  scene.environmentIntensity = NIGHT ? 1.05 : 0.68;
+  scene.fog = new THREE.FogExp2(HAZE.clone(), NIGHT ? 0.0011 : 0.00048);
 
   const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_POWER);
   sun.castShadow = true;
@@ -58,9 +59,10 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
   // Gibt das Handy den Grafikspeicher frei, laden wir einmal mit niedriger Qualität neu
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); onLost(); });
 
-  let models = [], last = [];
+  let models = [], last = [], trails = [];
+  const focal = V(0.5, 0.4, 0.2), tA = V(), tB = V();
   const cam = V(0, 6, 14), look = V(), tmp = V();
-  let W = 2, H = 1, fovBase = 60, dist = 1, shake = 0, roll = 0, flash = 0, cineT = 0;
+  let W = 2, H = 1, fovBase = 60, dist = 1, shake = 0, roll = 0, flash = 0, cineT = 0, focusNow = 0, linesNow = 0;
   let slow = 0, frames = 0, clock = 0;
 
   function apply() {
@@ -93,7 +95,11 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, quality: q }),
     setRiders(riders) {
       for (const m of models) scene.remove(m.root);
-      models = riders.map((R) => new RiderModel(R.isPlayer ? COLORS.player : COLORS[R.name], !R.isPlayer, R.isPlayer ? '' : R.name));
+      for (const t of trails) t.dispose(scene);
+      const look = (R) => (R.isPlayer ? COLORS.player : R.look ? { ...COLORS[R.look], brand: R.name.toUpperCase().slice(0, 8) } : COLORS[R.name]);
+      models = riders.map((R) => new RiderModel(look(R), !R.isPlayer, R.isPlayer ? '' : R.name));
+      riders.forEach((R, i) => { models[i].solid = !!R.look; });
+      trails = riders.map((R) => fx.trail(look(R).css));
       for (const m of models) scene.add(m.root);
       last = riders.map((R) => ({ x: R.x, s: R.s }));
       tracks.clear();
@@ -107,17 +113,27 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
       apply();
     },
     burst(x, y, z, n, speed) { fx.burst(x, y, z, n, speed); },
+    ring(x, y, z, size) { fx.ring(x, y, z, size, Math.atan(SLOPE)); },
+    flames(s, x) {
+      const k = KICKERS.find((q) => Math.abs(q.s - s) < 6 && Math.abs(q.x - x) < q.w / 2 + 1);
+      if (k) for (const d of [-1, 1]) { const fx0 = k.x + d * (k.w / 2 + 1.5), fs = k.s + 3; fx.flame(fx0, groundHeight(fx0, fs), -fs); }
+    },
+    celebrate(big) {
+      for (const d of [-1, 1]) fx.confetti(d * (HALF_WIDTH - 3), groundHeight(0, FINISH) + 1, -FINISH - 5, d);
+      for (let i = 0; i < (big ? 9 : 5); i++) { const s = FINISH + 34 + Math.random() * 30; fx.firework((Math.random() - 0.5) * 34, groundHeight(0, s) + 13 + Math.random() * 9, -s, 0.2 + i * 0.42 + Math.random() * 0.2); }
+    },
     shake(v) { shake = Math.max(shake, v); flash = Math.max(flash, v > 0.9 ? 0.07 : 0); },
     snap(R) {
       cam.set(R.x * 0.88, R.y + 2.0, -R.s + 4.6 * dist);
       look.set(R.x, R.y + 0.45, -R.s - 5);
     },
-    // cine: false | 'finish' | 'menu'
-    update(riders, dt, time, cheer, cine) {
+    // cine: false | 'finish' | 'menu'; focus: 0..1 Hintergrund unscharf
+    update(riders, dt, time, cheer, cine, focus = 0) {
       riders.forEach((R, i) => {
         const m = models[i];
         m.update(R, dt, time);
         if (!R.isPlayer) m.fade(Math.hypot(R.x - riders[0].x, R.y - riders[0].y, R.s - riders[0].s), m.root.position.distanceTo(camera.position));
+        if (R.left) m.root.visible = false;
         // Spur in den Schnee stempeln
         const l = last[i];
         const moved = Math.hypot(R.x - l.x, R.s - l.s);
@@ -136,6 +152,13 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
             const vx = Math.sin(R.psi) * R.v, vz = -Math.cos(R.psi) * R.v;
             fx.spray(R.x, R.y, -R.s + 0.5, -Math.sign(R.lean || 0.001), R.isPlayer ? power : power * 0.6, vx * 0.55, vz * 0.55);
           }
+        }
+        // Leuchtband: bei Schub am Boden, bei Drehungen in der Luft
+        if (dt > 0) {
+          const spinning = R.mode === 'air' ? clamp((Math.abs(R.flipW) + Math.abs(R.spinW) - 1.5) / 4, 0, 1) * 0.8 : 0;
+          m.board.updateWorldMatrix(true, false);
+          m.board.localToWorld(tA.copy(m.edgeA)); m.board.localToWorld(tB.copy(m.edgeB));
+          trails[i].update(dt, tA, tB, Math.max(spinning, clamp(R.boost * 2, 0, 1)));
         }
         if (R.mode === 'rail' && dt > 0) fx.spark(R.x, R.y, -R.s + 0.2, -R.v);
       });
@@ -177,6 +200,20 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
       const fov = fovBase + (cine ? -8 : clamp((R.v - 14) * 0.9, 0, 15));
       if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = lerp(camera.fov, fov, Math.min(1, dt * 3)); camera.updateProjectionMatrix(); }
 
+      // Blitzlichter der Zuschauer
+      if (dt > 0 && Math.abs(R.s - FINISH) < 110 && Math.random() < dt * (NIGHT ? 9 : 5)) {
+        const d = Math.random() < 0.5 ? -1 : 1, bs = FINISH - 52 + Math.random() * 78, bx = d * (HALF_WIDTH + 3 + Math.random() * 3);
+        fx.blitz(bx, groundHeight(bx, bs) + 1.9, -bs);
+      }
+      // Wo der Fahrer im Bild steht: dort bleibt es scharf
+      camera.updateMatrixWorld();
+      tmp.set(R.x, R.y + 0.9, -R.s);
+      const far = Math.max(1.5, tmp.distanceTo(camera.position));
+      tmp.project(camera);
+      focal.set(tmp.x * 0.5 + 0.5, tmp.y * 0.5 + 0.5, 1.15 / (2 * far * Math.tan(camera.fov * Math.PI / 360)));
+      focusNow = lerp(focusNow, focus, 0.14);
+      linesNow = lerp(linesNow, !cine && R.boost > 0 ? 1 : 0, 0.12);
+
       sun.position.set(R.x, g, -R.s - 6).addScaledVector(SUN_DIR, 55);
       sun.target.position.set(R.x, g, -R.s - 6);
 
@@ -184,7 +221,7 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
       scenery(time, R.s, cheer);
       fx.update(dt, time, camera, H * renderer.getPixelRatio(), camera.fov);
       renderer.info.reset();
-      post.render(cine ? 0 : clamp((R.v - 14) / 14, 0, 1), flash, time);
+      post.render(cine ? 0 : clamp((R.v - 13) / 13, 0, 1) + (R.boost > 0 ? 0.35 : 0), flash, time, { focus: focusNow, lines: linesNow, rider: focal });
       adapt(dt);
     },
   };

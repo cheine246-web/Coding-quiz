@@ -1,10 +1,11 @@
 // Schneegelände mit eigenem Shader: Pistenrillen, Glitzern, Markierungen,
 // gebackene Baumschatten und echte Spuren der Fahrer.
 import * as THREE from '../../vendor/three.min.js';
-import { KICKERS, HALF_WIDTH, FINISH, END, START, groundHeight } from '../track.js';
+import { KICKERS, WAVES, HALF_WIDTH, FINISH, END, START, groundHeight } from '../track.js';
 import { fbm, smooth } from './noise.js';
 import { canvas, texture } from './textures.js';
 import { SUN_DIR } from './sky.js';
+import { NIGHT, FLOOD_GLSL, kickerNeon } from './light.js';
 
 // Sichtbare Höhe: auf der Piste exakt die Physik, außen Schneewehen und Geländekanten
 export function visHeight(x, s) {
@@ -42,7 +43,7 @@ export function shadeMap(trees, sunDir, atlas, small) {
       g.setTransform(nx * w * px / 96, ns * w * py / 96, -ax * px / 240, -as * py / 240,
         (t.x - MAP.x0 + ax - nx * w / 2) * px, (t.s - MAP.s0 + as - ns * w / 2) * py);
       g.globalAlpha = 0.95;
-      g.drawImage(shape[t.v], 0, 0);
+      if (!NIGHT) g.drawImage(shape[t.v], 0, 0);
       // Umgebungsschatten am Stamm
       g.setTransform(px * w * 0.55, 0, 0, py * w * 0.55, (t.x - MAP.x0) * px, (t.s - MAP.s0) * py);
       g.globalAlpha = 0.55;
@@ -106,18 +107,19 @@ export function createTracks(renderer) {
 // Kicker, deren Markierung gerade gezeichnet wird (die nächsten vier)
 const kickA = Array.from({ length: 4 }, () => new THREE.Vector4(0, -9999, 0, 0));
 const kickB = [0, 0, 0, 0];
+const kickC = Array.from({ length: 4 }, () => new THREE.Vector3());
 export function focusTerrain(sNow) {
   const near = KICKERS.filter((k) => k.s + k.table > sNow - 12).slice(0, 4);
   for (let i = 0; i < 4; i++) {
     const k = near[i];
-    if (k) { kickA[i].set(k.x, k.s, k.w / 2, k.len); kickB[i] = k.table; } else kickA[i].set(0, -9999, 0, 0);
+    if (k) { kickA[i].set(k.x, k.s, k.w / 2, k.len); kickB[i] = k.table; kickC[i].set(...kickerNeon(k)); } else kickA[i].set(0, -9999, 0, 0);
   }
 }
 
 function snowMaterial(tracks, shade, tex) {
   const uniforms = {
     uSnow: { value: tex.snow }, uPowder: { value: tex.powder }, uTracks: { value: tracks.texture }, uShade: { value: shade },
-    uKick: { value: kickA }, uKick2: { value: kickB }, uSunV: { value: SUN_DIR },
+    uKick: { value: kickA }, uKick2: { value: kickB }, uKick3: { value: kickC }, uSunV: { value: SUN_DIR },
   };
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0, envMapIntensity: 1 });
   m.onBeforeCompile = (sh) => {
@@ -129,8 +131,9 @@ function snowMaterial(tracks, shade, tex) {
       .replace('#include <common>', `#include <common>
         varying vec3 vW;
         uniform sampler2D uSnow, uPowder, uTracks, uShade;
-        uniform vec4 uKick[4]; uniform float uKick2[4]; uniform vec3 uSunV;
-        float gShade;
+        uniform vec4 uKick[4]; uniform float uKick2[4]; uniform vec3 uKick3[4]; uniform vec3 uSunV;
+        float gShade, gFlood; vec3 gGlow;
+        ${FLOOD_GLSL}
         float hsh(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
         float line(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - f, w + f, abs(d)); }
         vec2 trackUV(vec2 xs){ return vec2((xs.x + 20.0) / 40.0, (xs.y - (${MAP.s0.toFixed(1)})) / ${(MAP.s1 - MAP.s0).toFixed(1)}); }`)
@@ -147,6 +150,7 @@ function snowMaterial(tracks, shade, tex) {
         float tr = texture2D(uTracks, trackUV(xs)).r * inTrack;
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.80, 0.86, 0.95), tr);
         // Park-Markierungen (Farbe im Schnee)
+        gFlood = flood(xs); gGlow = vec3(0.0);
         float wob = det * 0.10;
         for (int i = 0; i < 4; i++) {
           vec4 k = uKick[i];
@@ -157,7 +161,11 @@ function snowMaterial(tracks, shade, tex) {
           blue = max(blue, line(dx - k.z + 0.2 + wob, 0.07) * step(-k.w, ds) * step(ds, 0.0));
           float dash = line(ds + k.w + 0.5, 0.10) * across * step(0.5, fract(xs.x * 1.4));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.15, 0.62) * (0.9 + det), max(blue, dash) * 0.88);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.03, 0.05), line(ds - uKick2[i] + wob, 0.16) * across * 0.8);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.03, 0.05), line(ds - uKick2[i] + wob, 0.16) * across * 0.8);${NIGHT ? `
+          // Neonkante, die in den Schnee hineinleuchtet
+          float rim = max(dx - k.z, 0.0);
+          float side = exp(-abs(dx - k.z + 0.1) * 2.6) * smoothstep(-k.w - 1.0, -k.w + 1.0, ds) * step(ds, 0.1);
+          gGlow += uKick3[i] * (max(blue, dash * 0.7) * 1.9 + exp(-abs(ds) * 1.5 - rim * 2.0) * 0.30 + side * 0.22);` : ''}
         }
         float fin = line(vW.z + ${FINISH.toFixed(1)}, 0.7) * inRun;
         float chk = step(0.5, fract((floor(xs.x * 1.6) + floor(xs.y * 1.6)) * 0.5));
@@ -181,9 +189,10 @@ function snowMaterial(tracks, shade, tex) {
         }`)
       // Baumschatten nehmen nur das Sonnenlicht weg, das Himmelsblau bleibt
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        reflectedLight.directDiffuse *= 1.0 - gShade * 0.94;
-        reflectedLight.directSpecular *= 1.0 - gShade;`)
+        reflectedLight.directDiffuse *= (1.0 - gShade * 0.94) * gFlood;
+        reflectedLight.directSpecular *= (1.0 - gShade) * gFlood;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += gGlow;
         if (camD < 34.0) {
           // Eiskristalle: winzige Spiegel, die je nach Blickwinkel aufblitzen
           vec3 vd = normalize(cameraPosition - vW);
@@ -191,7 +200,7 @@ function snowMaterial(tracks, shade, tex) {
           float g = hsh(floor(vW * 60.0 / exp2(max(0.0, ceil(log2(camD / 3.0))))));
           float tw = fract(g * 57.0 + dot(vd, vec3(11.0, 7.0, 13.0)));
           float spark = step(0.972, g) * pow(max(0.0, 1.0 - abs(tw - 0.5) * 9.0), 2.0);
-          totalEmissiveRadiance += vec3(1.9, 1.8, 1.65) * spark * (1.0 - camD / 34.0) * (1.0 - gShade);
+          totalEmissiveRadiance += vec3(1.9, 1.8, 1.65) * spark * (1.0 - camD / 34.0) * (1.0 - gShade) * gFlood;
         }`);
   };
   return m;
@@ -203,6 +212,7 @@ export function buildTerrain(scene, tracks, shade, tex) {
   for (let x = 20; x <= 48; x += 1.6) { xs.add(x); xs.add(-x); }
   for (const x of [52, 58, 66, 76, 90]) { xs.add(x); xs.add(-x); }
   for (let s = START - 20; s <= END + 20; s += 1.15) ss.add(Math.round(s * 100) / 100);
+  for (const w of WAVES) for (let s = w.s0; s <= w.s1; s += 0.6) ss.add(Math.round(s * 100) / 100);
   for (const k of KICKERS) {
     for (let s = k.s - k.len - 1; s <= k.s + k.table + 2; s += 0.4) ss.add(Math.round(s * 100) / 100);
     ss.add(k.s); ss.add(k.s + 0.03);

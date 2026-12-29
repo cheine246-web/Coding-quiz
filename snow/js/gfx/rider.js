@@ -1,6 +1,7 @@
 // Snowboarder: echtes Menschenmodell (MakeHuman, CC0) mit Skelett, Jacke, Snowpants,
 // Boots, Handschuhen, Helm und Brille. Gebaut von tools/build_rider.py -> models/rider.bin
 // Lokal: Board liegt längs z (vorn = -z), der Körper schaut nach +x (Regular-Stance).
+import { flood } from './light.js';
 import * as THREE from '../../vendor/three.min.js';
 import { RoundedBoxGeometry } from '../../vendor/three.min.js';
 import { groundHeight, railHeight } from '../track.js';
@@ -166,15 +167,19 @@ function helmetTexture(c) {
   return t;
 }
 
-function finish(m, ghost, colors, list) {
+// `key.value` = Helligkeit des Hauptlichts an dieser Stelle (nachts: Flutlicht)
+function finish(m, ghost, colors, list, keyLight) {
   if (ghost) { m.transparent = true; m.opacity = 0.6; m.emissive = new THREE.Color(colors.jacket); m.emissiveIntensity = 0.22; }
   // zarte Lichtkante, damit sich der Fahrer im Gegenlicht vom Schnee abhebt
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(m, sh, r);
+    sh.uniforms.uKey = keyLight;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uKey;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= uKey; reflectedLight.directSpecular *= uKey;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       { float f = pow(clamp(1.0 - abs(dot(normalize(vViewPosition), normal)), 0.0, 1.0), 3.5);
-        totalEmissiveRadiance += (vec3(0.95, 0.78, 0.58) * 0.32 + diffuseColor.rgb * 0.5) * f + diffuseColor.rgb * 0.07; }`);
+        totalEmissiveRadiance += (vec3(0.95, 0.78, 0.58) * 0.32 + diffuseColor.rgb * 0.5) * f + diffuseColor.rgb * 0.07 * uKey; }`);
   };
   m.customProgramCacheKey = () => key + 'edge' + (m.map ? 1 : 0);
   list.push(m);
@@ -232,7 +237,8 @@ export class RiderModel {
     this.flip.add(this.spin); this.spin.add(this.body);
 
     this.materials = [];
-    const fin = (m) => finish(m, ghost, colors, this.materials);
+    this.key = { value: 1 };
+    const fin = (m) => finish(m, ghost, colors, this.materials, this.key);
     const mk = (color, o = {}) => fin(new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.6, metalness: 0, envMapIntensity: 0.9 }, o)));
     const fab = { normalMap: fabricNormal(), normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.85 };
     const chestY = J.chest.y, kneeY = J.shinL.y;
@@ -354,6 +360,12 @@ export class RiderModel {
       this.tag.scale.set(1.5, 0.375, 1); this.tag.position.y = 2.3;
       this.root.add(this.tag);
     }
+    // Mitte der beiden Boardkanten (quer zur Fahrtrichtung) für das Leuchtband
+    const bb = new THREE.Box3();
+    this.board.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); if (o.parent === this.board) bb.union(o.geometry.boundingBox); } });
+    const bs = bb.getSize(V()), alongX = bs.x > bs.z;
+    this.edgeA = alongX ? V(0, 0.02, bb.min.z * 0.6) : V(bb.min.x * 0.6, 0.02, 0);
+    this.edgeB = alongX ? V(0, 0.02, bb.max.z * 0.6) : V(bb.max.x * 0.6, 0.02, 0);
     this.pose = clonePose(POSE.ride);
     this.vel = Object.fromEntries(POSE_KEYS.map((k) => [k, [0, 0, 0]]));
     Object.assign(this, { turn: 0, edge: 0, slide: 0, load: 0, popT: 9, twist: 0, landT: 9, wob: 0, dt: 0, elbow: [V(), V()] });
@@ -364,13 +376,14 @@ export class RiderModel {
   // Geister ausblenden, wenn sie den Spieler oder die Kamera verdecken würden
   fade(toPlayer, toCamera) {
     const k = clamp(Math.min((toPlayer - 1) / 3, (toCamera - 4) / 5), 0, 1);
-    for (const m of this.materials) m.opacity = 0.1 + 0.52 * k;
+    for (const m of this.materials) m.opacity = 0.1 + (this.solid ? 0.75 : 0.52) * k;
     if (this.tag) this.tag.visible = toCamera > 9 && toCamera < 55;
     this.root.visible = toCamera > 2.5;
   }
 
   update(R, dt, time) {
     this.root.position.set(R.x, R.y, -R.s);
+    this.key.value = 0.3 + 0.7 * flood(R.x, R.s);
     const ease = (v, to, speed) => lerp(v, to, 1 - Math.exp(-dt * speed));
     const ground = R.mode === 'ground', air = R.mode === 'air';
 
