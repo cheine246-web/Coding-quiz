@@ -1,0 +1,17 @@
+<body style="margin:0"><script type="module">
+import * as THREE from '/Coding-quiz/snow/vendor/three.min.js';
+import {loadRider,RiderModel,COLORS} from '/Coding-quiz/snow/js/gfx/rider.js';
+await loadRider();
+const W=160,H=320,r=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});r.setPixelRatio(1);r.setSize(W*8*2,H*2*2);r.toneMapping=THREE.NoToneMapping;r.setClearColor(0,0);document.body.append(r.domElement);
+const e=new THREE.Scene();e.add(new THREE.Mesh(new THREE.SphereGeometry(50,32,16),new THREE.ShaderMaterial({side:1,vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'varying vec3 d;void main(){vec3 n=normalize(d);gl_FragColor=vec4(n.y>0.?mix(vec3(.4,.5,.65),vec3(.16,.27,.5),n.y):vec3(.55,.6,.68),1.);}'})));
+const s=new THREE.Scene();s.environment=new THREE.PMREMGenerator(r).fromScene(e).texture;s.environmentIntensity=.7/1.6;
+const d=new THREE.DirectionalLight(new THREE.Color(1,.93,.82),3.4/1.6);d.position.set(3,6,8);s.add(d);
+const J=[['#c22a30','#1c1e26','#23252e'],['#e0a91c','#20407a','#1b2140'],['#1f5fbf','#e8ebf0','#2a2d36'],['#1a8a57','#15171d','#4a3b2c'],['#e2641c','#23262f','#20242e'],['#7a3bb8','#d9d4e6','#c9c4d6'],['#dfe4ec','#b5303a','#2b2e38'],['#22252e','#1fa6c4','#3b3f4a']];
+const idle={hip:[-.02,.93,0],pel:[0,4,0],ch:[0,6,0],look:[0,4,0],hF:[.16,-.04,-.34],hB:[.16,-.04,.34],bx:0,by:0,roll:0};
+const up={hip:[-.02,.95,0],pel:[0,-2,0],ch:[0,-6,0],look:[0,-8,0],hF:[.10,1.15,-.42],hB:[.10,1.12,.44],bx:0,by:0,roll:0};
+J.forEach((c,i)=>{for(const k of[0,1]){const base=i%3===1?COLORS.Lena:COLORS.player;const m=new RiderModel({...base,jacket:c[0],jacket2:c[1],pants:c[2],pants2:c[2],line:c[1],hoodie:c[1],helmet:c[1],helmet2:c[0],strap:c[0],gaiter:c[1],brand:'',print:c[0]});
+const p=structuredClone(k?up:idle);p.look[0]=(i*37%50)-25;p.ch[0]=(i*23%24)-12;if(k&&i%2){p.hB=[.2,.0,.34];}m.solve(p,0,i,0,0);if(m.board)m.board.visible=false;(m.hide||[]).forEach(x=>x.visible=false);
+const g=new THREE.Group();g.rotation.y=-Math.PI/2;g.add(m.root);g.position.set((i-3.5)*1.1,k?0:2.2,0);s.add(g);}});
+window.S=s;const c=new THREE.OrthographicCamera(-4.4,4.4,4.4,0,.1,60);c.position.set(0,0,20);
+s.traverse(o=>{if(o.isMesh)o.frustumCulled=false});r.render(s,c);window.done=1;
+</script></body>

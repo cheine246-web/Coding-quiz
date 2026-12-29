@@ -36,7 +36,7 @@
   <div id="combo"></div>
   <div id="popups"></div>
   <div id="warn" class="hidden">LOSLASSEN!</div>
-  <div id="cue" class="hidden">▲ SPRING!</div>
+  <div id="cue" class="hidden"></div>
   <div id="banner" class="hidden"></div>
   <div id="hint" class="hidden"></div>
 
@@ -45,14 +45,24 @@
     <div id="zone-r" class="zone"></div>
     <div id="stick-l" class="stick">
       <div class="knob"></div>
-      <span class="lbl up">▲ SPRUNG</span><span class="lbl down">BREMSE</span>
+      <span class="lbl up">TEMPO</span><span class="lbl down">BREMSE</span>
       <span class="lbl left">◀</span><span class="lbl right">▶</span>
     </div>
-    <div id="stick-r" class="stick">
-      <div class="knob"></div>
-      <span class="lbl up" data-g="method">METHOD</span><span class="lbl right" data-g="indy">INDY</span>
-      <span class="lbl down" data-g="tail">TAIL</span><span class="lbl left" data-g="melon">MELON</span>
+    <div id="pads">
+      <div class="pad grab" data-g="method" style="--a:82"><b>METHOD</b><i>500</i></div>
+      <div class="pad grab" data-g="tail" style="--a:115"><b>TAIL</b><i>350</i></div>
+      <div class="pad grab" data-g="melon" style="--a:148"><b>MELON</b><i>250</i></div>
+      <div class="pad grab" data-g="indy" style="--a:181"><b>INDY</b><i>150</i></div>
+      <div class="pad" id="btn-jump"><b>SPRUNG</b><i>halten</i></div>
     </div>
+  </div>
+
+  <div id="rotate" class="hidden">
+    <div class="phone"></div>
+    <h2>Dreh dein Handy</h2>
+    <p>Gipfel King ist für das Querformat gemacht.</p>
+    <button id="btn-rotate" class="big">QUERFORMAT EINSCHALTEN</button>
+    <button id="btn-portrait" class="small">Trotzdem hochkant spielen</button>
   </div>
 
   <div id="screen-menu" class="screen active">
@@ -64,7 +74,8 @@
       <div class="row">
         <button id="btn-howto" class="small">Steuerung &amp; Tricks</button>
         <button id="btn-scores" class="small">Highscores</button>
-        <button id="btn-sound" class="small">Sound: An</button>
+        <button id="btn-music" class="small">Musik: An</button>
+        <button id="btn-sound" class="small">Effekte: An</button>
         <button id="btn-quality" class="small">Grafik: Auto</button>
       </div>
       <div class="record">Dein Rekord: <b id="menu-best">0</b> <span id="menu-medals"></span></div>
@@ -75,14 +86,15 @@
     <div class="panel">
       <h2>Steuerung &amp; Tricks</h2>
       <ul>
-        <li><b>Linker Stick</b>: ← → lenken, ↓ bremsen, <b>↑ springen</b>.</li>
-        <li><b>An jedem Kicker</b> kurz vor der blauen Kante ↑ drücken. Knapp davor = <b>Perfect Pop</b> (+100, höher).</li>
-        <li><b>In der Luft</b>: ← → drehen (180 bis 1080), Stick erst loslassen und dann ↓ für Backflip oder ↑ für Frontflip.</li>
-        <li><b>Rechter Stick</b> = Grab halten: ↑ Method (500) · ↓ Tail (350) · ← Melon (250) · → Indy (150). <u>Vor der Landung loslassen!</u></li>
-        <li><b>Rails</b>: drauffahren oder draufspringen (+200). Stick zur Seite = Boardslide, ↑ = abspringen.</li>
+        <li><b>Stick links</b>: ← → lenken, ↑ Tempohocke (schneller), ↓ bremsen.</li>
+        <li><b>SPRUNG rechts halten</b> = in die Knie gehen und Schwung laden. <b>Loslassen = springen.</b></li>
+        <li><b>Am Kicker</b> erst kurz vor der blauen Kante loslassen. Ganz knapp = <b>Perfect Pop</b> (+100, höher).</li>
+        <li><b>In der Luft</b>: Stick ← → drehen (180 bis 1080). Stick einmal zur Mitte, dann ↓ Backflip oder ↑ Frontflip.</li>
+        <li><b>Grab-Knöpfe</b> in der Luft halten: Method 500 · Tail 350 · Melon 250 · Indy 150. <u>Vor der Landung loslassen!</u></li>
+        <li><b>Rails</b>: drauffahren oder draufspringen (+200). Stick zur Seite = Boardslide, SPRUNG = abspringen.</li>
         <li>Mehrere Tricks in einem Sprung = <b>Combo</b>. Gerade landen baut den <b>Streak</b> auf.</li>
       </ul>
-      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste springen · I J K L Grabs · P Pause</p>
+      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste halten und loslassen = Sprung · I J K L Grabs · P Pause</p>
       <button class="big" data-goto="menu">OK</button>
     </div>
   </div>
@@ -99,7 +111,7 @@
     <div class="panel narrow center">
       <h2>Pause</h2>
       <button id="btn-resume" class="big">▶ WEITER</button>
-      <div class="row"><button id="btn-restart" class="small">↺ Neustart</button><button id="btn-quit" class="small">Menü</button></div>
+      <div class="row"><button id="btn-restart" class="small">↺ Neustart</button><button id="btn-music2" class="small">Musik: An</button><button id="btn-quit" class="small">Menü</button></div>
     </div>
   </div>
 

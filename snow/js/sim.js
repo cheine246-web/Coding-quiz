@@ -6,7 +6,7 @@ import { KICKERS, RAILS, HALF_WIDTH, FINISH, groundHeight, railHeight } from './
 export const GRAV = 14;
 const DRAG = 0.0055;
 const FRICTION = 0.5;
-const POP_WINDOW = 0.45;
+const POP_WINDOW = 0.5;
 const POP_PERFECT = 0.18;
 const TAU = Math.PI * 2;
 
@@ -23,7 +23,9 @@ const FLIP_PTS = { back: [0, 600, 2000, 4000], front: [0, 800, 2600, 5000] };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const fmtT = (n) => (n === 2 ? 'Double ' : n === 3 ? 'Triple ' : n > 3 ? n + 'x ' : '');
 
-export function newInput() { return { x: 0, y: 0, jump: false, grab: null }; }
+// hold = Sprungknopf gedrückt (Spieler): halten lädt auf, loslassen springt.
+// jump = sofort abspringen (nutzen die Bots direkt).
+export function newInput() { return { x: 0, y: 0, hold: false, jump: false, grab: null }; }
 
 export function newRider(opts = {}) {
   return Object.assign({
@@ -34,7 +36,7 @@ export function newRider(opts = {}) {
     grabW: { indy: 0, melon: 0, tail: 0, method: 0 },
     grabT: { indy: 0, melon: 0, tail: 0, method: 0 },
     armedX: false, armedY: false,
-    popT: 0, lastLip: null, rail: null, railT: 0, railPts: 0, board: 0, brake: false,
+    popT: 0, charge: 0, held: false, spent: false, tuck: false, lastLip: null, rail: null, railT: 0, railPts: 0, board: 0, brake: false,
     stance: 0, crashT: 0, groundT: 1, lean: 0,
     score: 0, streak: 0, done: false,
     stats: { bestCombo: 0, maxAir: 0, jumps: 0, tricks: 0, perfect: 0, pops: 0, crashes: 0, grind: 0 },
@@ -74,7 +76,19 @@ export function predictAir(R) {
   return 5;
 }
 
+// Sprungknopf auswerten: beim Loslassen wird daraus ein Absprung
+function chargeJump(R, I, dt) {
+  if (I.hold && !R.spent) {
+    R.held = true; R.charge = Math.min(1, R.charge + dt / 0.4);
+  } else {
+    if (!I.hold) R.spent = false;
+    if (R.held) { R.held = false; I.jump = true; } else if (R.popT <= 0) R.charge = 0;
+  }
+}
+
 function takeoff(R, vy) {
+  if (R.held) R.spent = true;                 // erst wieder laden, wenn der Knopf losgelassen wurde
+  R.held = false; R.charge = 0; R.tuck = false;
   R.mode = 'air'; R.vy = vy; R.airT = 0;
   R.spin = 0; R.spinW = 0; R.flip = 0; R.flipW = 0;
   R.armedX = false; R.armedY = false;
@@ -83,7 +97,7 @@ function takeoff(R, vy) {
 }
 
 function crash(R, reason, ev) {
-  R.mode = 'crash'; R.crashT = 0; R.streak = 0; R.stats.crashes++;
+  R.mode = 'crash'; R.crashT = 0; R.held = false; R.charge = 0; R.spent = true; R.tuck = false; R.streak = 0; R.stats.crashes++;
   R.v *= 0.35; R.vy = 0;
   for (const k of GRAB_KEYS) R.grabW[k] = 0;
   ev.push({ type: 'crash', reason, R });
@@ -141,10 +155,12 @@ function stepGround(R, I, dt, ev) {
   else R.psi -= R.psi * Math.min(1, 1.1 * dt);
   R.lean += (steer - R.lean) * Math.min(1, dt * 8);
   R.brake = !done && I.y > 0.6;
+  R.tuck = !done && I.y < -0.45;             // Stick nach vorn = Tempohocke: weniger Luftwiderstand
+  if (!done) chargeJump(R, I, dt); else { R.held = false; R.charge = 0; }
 
   const vs = Math.cos(R.psi), vx = Math.sin(R.psi);
   const slope = (groundHeight(R.x + vx * 0.4, R.s + vs * 0.4) - groundHeight(R.x - vx * 0.4, R.s - vs * 0.4)) / 0.8;
-  const acc = -GRAV * slope / Math.sqrt(1 + slope * slope) - FRICTION - DRAG * R.drag * R.v * R.v
+  const acc = -GRAV * slope / Math.sqrt(1 + slope * slope) - FRICTION - DRAG * R.drag * (R.tuck ? 0.7 : 1) * R.v * R.v
     - Math.abs(steer) * 0.6 - (R.brake ? 6 : 0) - (done ? 7 : 0);
   R.v = clamp(R.v + acc * dt, done ? 0 : R.brake ? 6 : 8, 32);
 
@@ -155,7 +171,7 @@ function stepGround(R, I, dt, ev) {
     if (k && R.s > k.s - k.len - 6) R.popT = POP_WINDOW;
     else if (R.groundT > 0.15) {
       ev.push({ type: 'ollie', R });
-      takeoff(R, R.vy + 4);
+      takeoff(R, R.vy + 2.9 + 2.1 * (R.isPlayer ? R.charge : 0.5));
       R.y += 0.02;
       return;
     }
@@ -184,8 +200,13 @@ function stepGround(R, I, dt, ev) {
         if (perfect) { R.score += 100; R.stats.pops++; }
         ev.push({ type: 'pop', perfect, R });
       } else {
-        vy *= 0.45;
-        ev.push({ type: 'nopop', R });
+        if (R.held) {                           // über die Kante hinaus gehalten: springt trotzdem ab
+          vy += 2.4;
+          ev.push({ type: 'pop', perfect: false, late: true, R });
+        } else {
+          vy *= 0.55;
+          ev.push({ type: 'nopop', R });
+        }
       }
     }
     takeoff(R, vy);
@@ -211,6 +232,7 @@ function startRail(R, r, fromAir, ev) {
 function stepRail(R, I, dt, ev) {
   const r = R.rail;
   R.railT += dt;
+  chargeJump(R, I, dt);
   R.v = Math.max(9, R.v - 0.8 * dt);
   R.s += R.v * dt;
   R.y = railHeight(r, Math.min(R.s, r.s1));
@@ -262,6 +284,7 @@ function stepAir(R, I, dt, ev) {
     if (on && R.grabW[k] > 0.7) R.grabT[k] += dt;
   }
   I.jump = false;
+  if (!I.hold) R.spent = false; else R.spent = true;
 
   // Auf einer Rail aufsetzen
   if (R.vy < 0) {
@@ -298,7 +321,7 @@ function stepCrash(R, I, dt, ev) {
   R.y = groundHeight(R.x, R.s);
   I.jump = false;
   if (R.crashT > 1.5) {
-    R.mode = 'ground'; R.v = 9; R.vy = 0; R.psi = 0; R.spin = 0; R.flip = 0; R.groundT = 0;
+    R.mode = 'ground'; R.v = 9; R.vy = (groundHeight(R.x, R.s + 0.2) - R.y) / 0.2 * 9; R.psi = 0; R.spin = 0; R.flip = 0; R.groundT = 0;
     R.lastLip = null;
     ev.push({ type: 'recover', R });
   }

@@ -11,22 +11,18 @@ const GradeShader = {
       vec2 c = vUv - vec2(0.5, 0.52);
       float edge = smoothstep(0.06, 0.55, dot(c, c) * 1.6);
       vec3 col = texture2D(tDiffuse, vUv).rgb;
-      float blur = speed * edge * 0.085;
+      float blur = speed * edge * 0.035;
       if (blur > 0.002) {
         for (int i = 1; i < 6; i++) col += texture2D(tDiffuse, vUv - c * blur * float(i) / 5.0).rgb;
         col /= 6.0;
       }
-      // Farbsäume ganz außen wie bei einem Objektiv
-      vec2 ca = c * edge * (0.0022 + speed * 0.003);
-      col.r = mix(col.r, texture2D(tDiffuse, vUv - ca).r, 0.7);
-      col.b = mix(col.b, texture2D(tDiffuse, vUv + ca).b, 0.7);
-      col = aces(col * 0.8);
+      col = aces(col * 0.98);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.14);
-      col += vec3(-0.012, 0.0, 0.028) * (1.0 - smoothstep(0.0, 0.55, l));
-      col += vec3(0.022, 0.008, -0.016) * smoothstep(0.55, 1.0, l);
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
-      col *= 1.0 - edge * 0.34;
+      col = mix(vec3(l), col, 1.16);
+      col += vec3(-0.004, 0.0, 0.010) * (1.0 - smoothstep(0.0, 0.5, l));
+      col += vec3(0.010, 0.004, -0.006) * smoothstep(0.55, 1.0, l);
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.42);
+      col *= 1.0 - edge * 0.22;
       col += flash;
       col = pow(max(col, 0.0), vec3(1.0 / 2.2));
       col += (fract(sin(dot(vUv * vec2(aspect, 1.0) + time, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 160.0;
@@ -60,7 +56,7 @@ export function createPost(renderer, scene, camera) {
     bloom = null;
     if (q.bloom) {
       composer.addPass(new ShaderPass(SafeShader));
-      bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.5, 1.3);
+      bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.12, 0.4, 2.4);
       composer.addPass(bloom);
     }
     grade = new ShaderPass(GradeShader);
@@ -68,7 +64,7 @@ export function createPost(renderer, scene, camera) {
     composer.addPass(grade);
   }
   return {
-    build,
+    build, bloom: () => bloom, grade: () => grade,
     render(speed, flash, time) {
       grade.uniforms.speed.value = speed;
       grade.uniforms.flash.value = flash;

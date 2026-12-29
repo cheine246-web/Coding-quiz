@@ -60,17 +60,38 @@ export async function loadRider(base = '') {
 // look = Blick [Drehung, Senken], hF/hB = Handgelenk vorn/hinten relativ zum Hüftpunkt
 // ---------------------------------------------------------------------
 const POSE = {
-  ride:   { hip: [-0.12, 0.785, 0.02], pel: [18, 16, 0], ch: [38, 24, -3], look: [76, 8], hF: [0.30, 0.13, -0.50], hB: [0.24, 0.03, 0.40], bx: 0, by: 0, roll: 0 },
-  tuck:   { hip: [-0.15, 0.66, 0.02], pel: [20, 34, 0], ch: [42, 44, -3], look: [78, 4], hF: [0.34, 0.08, -0.44], hB: [0.24, -0.02, 0.38], bx: 0, by: 0, roll: 0 },
-  carve:  { hip: [-0.13, 0.72, 0.02], pel: [16, 26, 0], ch: [40, 28, -5], look: [74, 8], hF: [0.26, 0.24, -0.58], hB: [0.12, 0.22, 0.52], bx: 0, by: 0, roll: 0 },
-  air:    { hip: [-0.08, 0.80, 0], pel: [16, 24, 0], ch: [34, 24, 0], look: [70, 20], hF: [0.16, 0.42, -0.62], hB: [0.02, 0.34, 0.60], bx: 0, by: 0.14, roll: 0 },
-  indy:   { hip: [-0.16, 0.74, 0], pel: [12, 48, 0], ch: [20, 74, 10], look: [58, 26], hF: [-0.04, 0.72, -0.56], hB: [0.30, -0.28, 0.02], bx: 0, by: 0.30, roll: 0.12 },
-  melon:  { hip: [0.02, 0.74, 0], pel: [28, 30, 0], ch: [44, 52, -22], look: [74, 22], hF: [-0.13, -0.26, -0.10], hB: [0.10, 0.62, 0.58], bx: -0.02, by: 0.32, roll: -0.18 },
-  tail:   { hip: [-0.10, 0.76, 0.08], pel: [8, 36, 14], ch: [14, 50, 34], look: [60, 20], hF: [0.06, 0.72, -0.58], hB: [0.08, -0.24, 0.66], bx: 0, by: 0.30, roll: 0 },
-  method: { hip: [0.14, 0.86, 0], pel: [22, -8, 0], ch: [46, -6, -24], look: [74, 6], hF: [-0.36, -0.10, -0.16], hB: [-0.06, 0.92, 0.46], bx: -0.34, by: 0.50, roll: -0.95 },
-  rail:   { hip: [-0.08, 0.80, 0], pel: [12, 20, 0], ch: [22, 22, 0], look: [70, 14], hF: [0.14, 0.40, -0.66], hB: [0.02, 0.36, 0.64], bx: 0, by: 0, roll: 0 },
+  // Fahren: locker in den Knien, vordere Hand zeigt den Weg, hintere tief neben der Hüfte
+  ride:   { hip: [-0.11, 0.80, 0.02], pel: [20, 14, 0], ch: [42, 20, -2], look: [78, 7], hF: [0.26, 0.10, -0.46], hB: [0.16, -0.02, 0.36], bx: 0, by: 0, roll: 0 },
+  tuck:   { hip: [-0.17, 0.60, 0.00], pel: [30, 44, 0], ch: [60, 58, -2], look: [82, -2], hF: [0.34, 0.06, -0.34], hB: [-0.10, 0.02, 0.36], bx: 0, by: 0, roll: 0 },
+  // Zehenkante (Kurve nach rechts): Knie und Hüfte nach vorn über die Zehen
+  toe:    { hip: [0.05, 0.70, 0.02], pel: [24, 10, 0], ch: [48, 14, -4], look: [84, 6], hF: [0.22, 0.02, -0.56], hB: [-0.04, 0.20, 0.50], bx: 0, by: 0, roll: 0 },
+  // Fersenkante (Kurve nach links): wie auf einem Stuhl sitzen, Arme zum Ausgleich vor
+  heel:   { hip: [-0.29, 0.66, 0.02], pel: [22, 34, 0], ch: [50, 32, -3], look: [86, 6], hF: [0.46, 0.20, -0.40], hB: [0.40, 0.14, 0.28], bx: 0, by: 0, roll: 0 },
+  brake:  { hip: [-0.36, 0.62, 0.00], pel: [4, 38, 0], ch: [6, 30, 0], look: [10, 8], hF: [0.44, 0.26, -0.48], hB: [0.44, 0.26, 0.48], bx: 0, by: 0, roll: 0 },
+  // Anlauf zum Sprung: tief laden, Arme zurück
+  load:   { hip: [-0.21, 0.53, 0.05], pel: [18, 46, 0], ch: [34, 52, 4], look: [74, 4], hF: [0.16, -0.06, -0.36], hB: [-0.24, 0.06, 0.44], bx: 0, by: 0, roll: 0 },
+  // Absprung: Beine strecken, Arme hochreißen
+  pop:    { hip: [-0.03, 0.93, -0.05], pel: [18, 4, -6], ch: [36, 2, -8], look: [74, 4], hF: [0.18, 0.72, -0.44], hB: [0.02, 0.56, 0.52], bx: 0, by: 0, roll: 0 },
+  air:    { hip: [-0.10, 0.80, 0], pel: [16, 26, 0], ch: [34, 26, 0], look: [72, 22], hF: [0.18, 0.30, -0.60], hB: [0.04, 0.26, 0.58], bx: 0, by: 0.20, roll: 0 },
+  spin:   { hip: [-0.10, 0.78, 0], pel: [18, 28, 0], ch: [30, 26, 0], look: [60, 14], hF: [0.30, 0.18, -0.18], hB: [0.28, 0.14, 0.18], bx: 0, by: 0.22, roll: 0 },
+  flip:   { hip: [-0.10, 0.74, 0], pel: [14, 52, 0], ch: [22, 62, 0], look: [48, 30], hF: [0.30, 0.02, -0.40], hB: [0.28, 0.00, 0.38], bx: 0, by: 0.34, roll: 0 },
+  // Landung vorbereiten: Beine lang, Blick auf den Aufsprung
+  reach:  { hip: [-0.07, 0.88, 0], pel: [18, 14, 0], ch: [38, 14, 0], look: [78, 30], hF: [0.20, 0.34, -0.56], hB: [0.08, 0.30, 0.54], bx: 0, by: 0.02, roll: 0 },
+  indy:   { hip: [-0.16, 0.74, 0], pel: [12, 48, 0], ch: [20, 74, 10], look: [58, 26], hF: [-0.04, 0.66, -0.52], hB: [0.30, -0.28, 0.02], bx: 0, by: 0.30, roll: 0.12 },
+  melon:  { hip: [0.02, 0.74, 0], pel: [28, 30, 0], ch: [44, 52, -22], look: [74, 22], hF: [-0.13, -0.26, -0.10], hB: [0.10, 0.56, 0.54], bx: -0.02, by: 0.32, roll: -0.18 },
+  tail:   { hip: [-0.10, 0.76, 0.08], pel: [8, 36, 14], ch: [14, 50, 34], look: [60, 20], hF: [0.06, 0.66, -0.54], hB: [0.08, -0.24, 0.66], bx: 0, by: 0.30, roll: 0 },
+  method: { hip: [0.14, 0.86, 0], pel: [22, -8, 0], ch: [46, -6, -24], look: [74, 6], hF: [-0.36, -0.10, -0.16], hB: [-0.06, 0.86, 0.44], bx: -0.34, by: 0.50, roll: -0.95 },
+  rail:   { hip: [-0.10, 0.74, 0], pel: [10, 26, 0], ch: [20, 26, 0], look: [72, 16], hF: [0.18, 0.30, -0.64], hB: [0.06, 0.28, 0.62], bx: 0, by: 0, roll: 0 },
+  slam:   { hip: [-0.10, 0.72, 0.05], pel: [10, 20, 14], ch: [20, 16, 20], look: [40, 20], hF: [0.30, 0.55, -0.42], hB: [0.18, 0.62, 0.40], bx: 0, by: 0.10, roll: 0.1 },
 };
 const POSE_KEYS = ['hip', 'pel', 'ch', 'look', 'hF', 'hB'];
+// weicher Übergang zwischen zwei Posen
+const blend = (a, b, t) => {
+  if (t <= 0) return a; if (t >= 1) return b;
+  const o = { bx: lerp(a.bx, b.bx, t), by: lerp(a.by, b.by, t), roll: lerp(a.roll, b.roll, t) };
+  for (const k of POSE_KEYS) o[k] = a[k].map((v, i) => lerp(v, b[k][i], t));
+  return o;
+};
 const clonePose = (p) => { const q = { bx: p.bx, by: p.by, roll: p.roll }; for (const k of POSE_KEYS) q[k] = p[k].slice(); return q; };
 
 // ---------------------------------------------------------------------
@@ -334,6 +355,8 @@ export class RiderModel {
       this.root.add(this.tag);
     }
     this.pose = clonePose(POSE.ride);
+    this.vel = Object.fromEntries(POSE_KEYS.map((k) => [k, [0, 0, 0]]));
+    Object.assign(this, { turn: 0, edge: 0, slide: 0, load: 0, popT: 9, twist: 0, gTarget: 0, slopeWas: 0, landT: 9, wob: 0 });
     this.pitch = 0; this.squash = 0; this.squashV = 0; this.prevMode = 'ground'; this.prevVy = 0;
     this.solve(this.pose, 0, 0);
   }
@@ -348,54 +371,103 @@ export class RiderModel {
 
   update(R, dt, time) {
     this.root.position.set(R.x, R.y, -R.s);
-    this.heading.rotation.y = -R.psi;
+    const ease = (v, to, speed) => lerp(v, to, 1 - Math.exp(-dt * speed));
+    const ground = R.mode === 'ground', air = R.mode === 'air';
 
-    // Landung federt ein
-    if (this.prevMode === 'air' && R.mode === 'ground') this.squashV += clamp(-this.prevVy * 0.3, 0.8, 3.8);
+    // Übergänge zwischen Boden und Luft
+    if (air && this.prevMode !== 'air') this.popT = 0;
+    if (!air && this.prevMode === 'air') { this.landT = 0; if (ground) this.squashV += clamp(-this.prevVy * 0.34, 0.9, 4.4); }
+    this.popT += dt; this.landT += dt;
+    // Kompression in Mulden und Kicker-Radien, Entlastung auf Kuppen
+    if (ground && this.prevMode === 'ground' && dt > 0) this.squashV += clamp((R.vy - this.prevVy) * 0.10, -0.5, 0.7);
     this.prevMode = R.mode; this.prevVy = R.vy;
-    this.squashV += (-this.squash * 95 - this.squashV * 12) * dt;
-    this.squash = clamp(this.squash + this.squashV * dt, -0.05, 0.27);
-
-    const carve = R.mode === 'ground' ? clamp(Math.abs(R.lean) + (R.brake ? 0.6 : 0), 0, 1) : 0;
-    let target = R.mode === 'air' ? POSE.air : R.mode === 'rail' ? POSE.rail : POSE.ride;
-    if (R.mode === 'ground') {
-      if (R.popT > 0 || (R.v > 20 && carve < 0.2)) target = POSE.tuck;
-      else if (carve > 0.35) target = POSE.carve;
+    const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.squashV += (-this.squash * 90 - this.squashV * 13) * h;
+      this.squash = clamp(this.squash + this.squashV * h, -0.06, 0.27);
     }
-    for (const k of GRAB_KEYS) if (R.grabW[k] > 0.25) target = POSE[k];
-    const p = this.pose, a = Math.min(1, dt * (R.mode === 'air' ? 10 : 7));
-    for (const key of POSE_KEYS) for (let i = 0; i < p[key].length; i++) p[key][i] = lerp(p[key][i], target[key][i], a);
-    p.bx = lerp(p.bx, target.bx, a); p.by = lerp(p.by, target.by, a); p.roll = lerp(p.roll, target.roll, a);
-    this.solve(p, this.squash, time + R.lane, R.mode === 'ground' ? R.v : 0, R.lean);
 
+    // ----- Zielpose zusammensetzen -----
+    this.edge = ease(this.edge, ground ? R.lean : 0, 7);                    // Kante baut sich weich auf
+    this.load = ease(this.load, R.held || R.popT > 0 ? 1 : 0, R.held ? 9 : 14);
+    this.slide = ease(this.slide, ground && R.brake ? 1 : 0, 7);
+    let target;
+    const flipping = Math.abs(R.flipW) > 2.2, spinning = Math.abs(R.spinW) > 3;
+    if (R.mode === 'crash') target = POSE.slam;
+    else if (air) {
+      target = flipping ? POSE.flip : spinning ? POSE.spin : POSE.air;
+      if (this.popT < 0.34) target = blend(POSE.pop, target, clamp((this.popT - 0.10) / 0.24, 0, 1));
+      // kurz vor dem Boden die Beine ausfahren
+      const over = R.y - groundHeight(R.x, R.s), eta = R.vy < 0 ? over / Math.max(2, -R.vy - 4) : 9;
+      if (eta < 0.42 && !flipping) target = blend(target, POSE.reach, clamp((0.42 - eta) / 0.2, 0, 1));
+      let g = null;
+      for (const k of GRAB_KEYS) if (R.grabW[k] > 0.12 && (!g || R.grabW[k] > R.grabW[g])) g = k;
+      if (g) target = blend(target, POSE[g], clamp(R.grabW[g] * 1.5, 0, 1));
+    } else if (R.mode === 'rail') target = POSE.rail;
+    else {
+      target = blend(POSE.ride, POSE.tuck, R.tuck ? 1 : clamp((R.v - 23) / 12, 0, 0.35));
+      const e = clamp(Math.abs(this.edge) * 1.25, 0, 1);
+      target = blend(target, this.edge > 0 !== (R.stance === 1) ? POSE.toe : POSE.heel, e);
+      target = blend(target, POSE.brake, this.slide);
+      target = blend(target, POSE.load, this.load);
+    }
+    // Jeder Körperteil folgt der Pose wie an einer Feder; die Arme schwingen etwas nach
+    const p = this.pose, quick = air ? 1.5 : 1;
+    for (const key of POSE_KEYS) {
+      const arm = key === 'hF' || key === 'hB', k = (arm ? 95 : 150) * quick * quick, c = (arm ? 13.5 : 22) * quick, v = this.vel[key];
+      for (let i = 0; i < 3; i++) {
+        if (i >= p[key].length) break;
+        for (let m = 0; m < n; m++) { v[i] += ((target[key][i] - p[key][i]) * k - v[i] * c) * h; p[key][i] += v[i] * h; }
+      }
+    }
+    const a = 1 - Math.exp(-dt * (air ? 13 : 9));
+    p.bx = lerp(p.bx, target.bx, a); p.by = lerp(p.by, target.by, a); p.roll = lerp(p.roll, target.roll, a);
+
+    // Oberkörper dreht der Bewegung voraus und holt sie wieder ein
+    const lead = air ? clamp(-R.spinW * 5, -38, 38) : clamp(-this.edge * 16, -16, 16);
+    this.twist = ease(this.twist, lead, 9);
+    const rough = ground ? clamp(R.v / 24, 0.2, 1) * (1 + (R.brake ? 1.5 : 0)) : 0.25;
+    this.wob = ease(this.wob, rough, 4);
+    this.solve(p, this.squash, time + R.lane, this.wob, this.twist);
+
+    // ----- Lage im Raum -----
+    // Board fährt bei Schräglage leicht quer; beim Bremsen stellt es sich ganz quer (Fersenkante)
+    const sw = R.stance === 1 ? -1 : 1;
+    this.heading.rotation.y = -R.psi - this.edge * 0.20 * (1 - this.slide) + this.slide * 1.2 * sw;
     let pitch;
-    if (R.mode === 'ground' || R.mode === 'crash') pitch = Math.atan((groundHeight(R.x, R.s + 0.6) - groundHeight(R.x, R.s - 0.3)) / 0.9);
+    if (ground || R.mode === 'crash') pitch = Math.atan((groundHeight(R.x, R.s + 0.6) - groundHeight(R.x, R.s - 0.5)) / 1.1);
     else if (R.mode === 'rail') pitch = Math.atan(railHeight(R.rail, R.s + 0.5) - railHeight(R.rail, R.s - 0.5));
-    else pitch = Math.atan(R.vy / Math.max(8, R.v)) * 0.45;
-    this.pitch = lerp(this.pitch, pitch, Math.min(1, dt * 10));
-    this.slope.rotation.x = this.pitch;
+    else pitch = Math.atan(R.vy / Math.max(8, R.v)) * 0.55 + (this.popT < 0.3 ? 0.10 * (1 - this.popT / 0.3) : 0);
+    this.pitch = ease(this.pitch, pitch, air ? 6 : 14);
+    // Quer gestelltes Board: das Gefälle wirkt dann seitlich
+    const yaw = this.heading.rotation.y;
+    this.slope.rotation.set(this.pitch * Math.cos(yaw), 0, 0);
+    this.heading.rotation.z = 0;
 
     this.spin.rotation.y = -(R.spin + R.stance * Math.PI + R.board);
-    this.body.rotation.z = -R.lean * 0.5;
+    // Kurvenlage: ganzer Fahrer kippt in die Kurve, je schneller desto mehr
+    const bank = -this.edge * clamp(0.22 + R.v * 0.016, 0.25, 0.66);
+    this.body.rotation.z = (R.stance === 1 ? -bank : bank) * (1 - this.slide) + this.slide * (0.30 - this.pitch * 0.9);
     this.flip.position.y = 0.95;
     this.flip.rotation.set(R.flip, 0, 0);
     if (R.mode === 'crash') {
-      const t = Math.min(R.crashT, 0.9);
-      this.flip.rotation.set(t * 9, 0, Math.sin(t * 7) * 0.8);
-      this.flip.position.y = 0.55 + Math.abs(Math.sin(t * 6)) * 0.5 * (1 - t);
+      // Sturz: überschlagen, auf dem Rücken ausrutschen, wieder aufstehen
+      const t = R.crashT, roll = 1 - Math.pow(1 - clamp(t / 0.62, 0, 1), 2), up = clamp((t - 1.02) / 0.42, 0, 1), lie = roll * (1 - up * up * (3 - 2 * up));
+      this.flip.rotation.set(Math.sin(roll * Math.PI) * 0.9, Math.sin(t * 3) * 0.5 * lie, -(roll * Math.PI * 2 - Math.PI * 2 + 1.38) * (roll < 1 ? roll : lie));
+      this.flip.position.y = 0.95 - 0.68 * lie + Math.sin(clamp(t / 0.55, 0, 1) * Math.PI) * 0.55;
     }
   }
 
   // Pose -> Lage aller Knochen
-  solve(p, down, time, speed = 0, lean = 0) {
+  solve(p, down, time, rough = 0, twist = 0) {
     const { J, bone } = this;
-    const wob = Math.sin(time * 5.1) * 0.5 + Math.sin(time * 8.3) * 0.3;       // Unruhe der Piste
-    const bump = speed ? wob * 0.006 : wob * 0.003;
+    const wob = (Math.sin(time * 4.3) * 0.5 + Math.sin(time * 7.1 + 1.3) * 0.35 + Math.sin(time * 1.7) * 0.5) * rough;      // Unruhe der Piste
+    const bump = wob * 0.009;
     this.board.position.set(p.bx, p.by, 0);
     this.board.rotation.z = p.roll;
 
-    const qP = bodyQuat(p.pel), qC = bodyQuat([p.ch[0] - lean * 8, p.ch[1] + down * 60 + wob * 0.6, p.ch[2]]);
-    const qL = bodyQuat([p.look[0], p.look[1], 0]);
+    const qP = bodyQuat([p.pel[0] + twist * 0.35, p.pel[1] + down * 40, p.pel[2]]), qC = bodyQuat([p.ch[0] + twist, p.ch[1] + down * 85 + wob * 1.6, p.ch[2] + wob * 1.1]);
+    const qL = bodyQuat([p.look[0] + twist * 1.15, p.look[1] - down * 20, 0]);
     const set = (n, pos, q) => { bone[n].position.copy(pos); bone[n].quaternion.copy(q); };
     const at = (parent, child) => J[child].clone().sub(J[parent]).applyQuaternion(bone[parent].quaternion).add(bone[parent].position);
     const mix = (a, b, t) => a.clone().slerp(b, t);
@@ -424,7 +496,10 @@ export class RiderModel {
 
       // Arm: Schulter geht bei erhobener Hand mit
       const target = V(...(i ? p.hB : p.hF)).add(hip);
-      target.y += (speed ? wob * 0.02 * side : 0) + down * 0.35;
+      target.y += wob * 0.022 * side - down * 0.25;
+      target.x += down * 0.35;
+      // Arme machen die Drehung des Oberkörpers mit
+      target.sub(hip).applyAxisAngle(tz.set(0, 1, 0), twist * RAD * 0.8).add(hip);
       set('clav' + s, at('chest', 'clav' + s), qC);
       const lift = clamp((target.y - at('clav' + s, 'uarm' + s).y) * 0.9 + 0.12, -0.12, 0.42);
       bone['clav' + s].quaternion.copy(qC).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), side * -lift));
