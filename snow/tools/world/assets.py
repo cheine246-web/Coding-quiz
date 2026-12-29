@@ -23,6 +23,6 @@ def atlas(d):
     from scipy.ndimage import gaussian_filter
     for s in (2,6,18):                                 # Farbe ueber den Rand hinausziehen (keine dunklen Saeume)
         g=np.dstack([gaussian_filter(acc[...,i],s) for i in range(3)]); gw=gaussian_filter(w[...,0],s)[...,None]; hole=(w<.5)&(gw>1e-3); acc=np.where(hole,g/np.maximum(gw,1e-6),acc); w=np.where(hole,1,w)
-    im=Image.fromarray(np.dstack([enc(acc),(a*255).round().astype('u1')]),'RGBA'); im.save(OUT+'trees.webp',quality=80,alpha_quality=80,method=5,exact=True); im.resize((2048,960),Image.LANCZOS).save(OUT+'trees_s.webp',quality=82,alpha_quality=80,method=5,exact=True); print('atlas',im.size)
+    im=Image.fromarray(np.dstack([enc(acc),(a*255).round().astype('u1')]),'RGBA'); im.save(OUT+'trees.webp',quality=66,alpha_quality=80,method=5,exact=True); im.resize((2048,960),Image.LANCZOS).save(OUT+'trees_s.webp',quality=72,alpha_quality=80,method=5,exact=True); print('atlas',im.size)
 if sys.argv[1]=='pano': pano(sys.argv[2],float(sys.argv[3]),float(sys.argv[4]))
 else: atlas(sys.argv[2])

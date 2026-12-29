@@ -356,7 +356,7 @@ export class RiderModel {
     }
     this.pose = clonePose(POSE.ride);
     this.vel = Object.fromEntries(POSE_KEYS.map((k) => [k, [0, 0, 0]]));
-    Object.assign(this, { turn: 0, edge: 0, slide: 0, load: 0, popT: 9, twist: 0, gTarget: 0, slopeWas: 0, landT: 9, wob: 0 });
+    Object.assign(this, { turn: 0, edge: 0, slide: 0, load: 0, popT: 9, twist: 0, landT: 9, wob: 0, dt: 0, elbow: [V(), V()] });
     this.pitch = 0; this.squash = 0; this.squashV = 0; this.prevMode = 'ground'; this.prevVy = 0;
     this.solve(this.pose, 0, 0);
   }
@@ -376,7 +376,7 @@ export class RiderModel {
 
     // Übergänge zwischen Boden und Luft
     if (air && this.prevMode !== 'air') this.popT = 0;
-    if (!air && this.prevMode === 'air') { this.landT = 0; if (ground) this.squashV += clamp(-this.prevVy * 0.34, 0.9, 4.4); }
+    if (!air && this.prevMode === 'air') { this.landT = 0; if (ground) this.squashV += clamp(-this.prevVy * 0.27, 0.8, 3.4); }
     this.popT += dt; this.landT += dt;
     // Kompression in Mulden und Kicker-Radien, Entlastung auf Kuppen
     if (ground && this.prevMode === 'ground' && dt > 0) this.squashV += clamp((R.vy - this.prevVy) * 0.10, -0.5, 0.7);
@@ -428,6 +428,7 @@ export class RiderModel {
     this.twist = ease(this.twist, lead, 9);
     const rough = ground ? clamp(R.v / 24, 0.2, 1) * (1 + (R.brake ? 1.5 : 0)) : 0.25;
     this.wob = ease(this.wob, rough, 4);
+    this.dt = dt;
     this.solve(p, this.squash, time + R.lane, this.wob, this.twist);
 
     // ----- Lage im Raum -----
@@ -506,7 +507,20 @@ export class RiderModel {
       const sh = at('clav' + s, 'uarm' + s);
       const a1 = J['uarm' + s].distanceTo(J['farm' + s]), a2 = J['farm' + s].distanceTo(J['hand' + s]);
       const elbow = V(-0.55, -1, side * 0.55).applyQuaternion(mix(new THREE.Quaternion(), qC, 0.6));   // Ellbogen nach hinten/unten
-      const e = joint(sh, target, a1, a2, elbow);
+      // Ellbogen weich nachführen: sonst springt er um, wenn die Hand durch seine Richtung wandert
+      const reach = target.clone().sub(sh).normalize(), flat = elbow.clone().addScaledVector(reach, -elbow.dot(reach));
+      const was = this.elbow[i];
+      if (this.dt > 0 && was.lengthSq() > 0) {
+        const old = was.clone().applyQuaternion(qC);
+        old.addScaledVector(reach, -old.dot(reach)).normalize();
+        const w = flat.length();                                 // nahe der Umschlagstelle fast nur dem alten Wert trauen
+        flat.normalize();
+        let ang = Math.atan2(tz.crossVectors(old, flat).dot(reach), old.dot(flat));
+        ang = clamp(ang * (1 - Math.exp(-this.dt * 16 * Math.min(1, w * 1.6))), -7 * this.dt, 7 * this.dt);
+        flat.copy(old).applyAxisAngle(reach, ang);
+      }
+      was.copy(flat).normalize().applyQuaternion(q.copy(qC).invert());
+      const e = joint(sh, target, a1, a2, flat);
       set('uarm' + s, sh, aim(q, J['farm' + s].clone().sub(J['uarm' + s]), V(-1, -0.35, 0), e.k.clone().sub(sh), e.pole));
       set('farm' + s, e.k, aim(q, J['hand' + s].clone().sub(J['farm' + s]), V(-1, -0.35, 0), e.e.clone().sub(e.k), e.pole));
       set('hand' + s, e.e, q);
