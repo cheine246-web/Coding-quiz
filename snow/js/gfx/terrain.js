@@ -2,8 +2,9 @@
 // gebackene Baumschatten und echte Spuren der Fahrer.
 import * as THREE from '../../vendor/three.min.js';
 import { KICKERS, HALF_WIDTH, FINISH, END, START, groundHeight } from '../track.js';
-import { fbm, smooth, clamp } from './noise.js';
-import { noiseNormal, canvas, texture } from './textures.js';
+import { fbm, smooth } from './noise.js';
+import { canvas, texture } from './textures.js';
+import { SUN_DIR } from './sky.js';
 
 // Sichtbare Höhe: auf der Piste exakt die Physik, außen Schneewehen und Geländekanten
 export function visHeight(x, s) {
@@ -20,24 +21,34 @@ export function visHeight(x, s) {
 
 export const MAP = { x0: -48, x1: 48, s0: START - 20, s1: END + 20 };
 
-// statische Schatten der Bäume (und Mulden) als Textur
-export function shadeMap(trees, sunDir) {
-  const W = 1024, H = 4096;
+// statische Baumschatten: der Umriss der Fichte, entlang der Sonnenrichtung auf den Schnee gelegt
+export function shadeMap(trees, sunDir, atlas, small) {
+  const W = small ? 512 : 1024, H = small ? 4096 : 8192;
+  const img = atlas.image, cw = img.width / 16, ch = img.height / 3;
+  // Umrisse einmal ausschneiden (Blick aus Sonnenrichtung = breiteste Ansicht quer zum Schatten)
+  const shape = [0, 1, 2].map((v) => canvas(96, 240, (g, w, h) => {
+    g.drawImage(img, 5 * cw, v * ch, cw, ch, 0, 0, w, h);
+    g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  }));
   const c = canvas(W, H, (g) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
     const px = W / (MAP.x1 - MAP.x0), py = H / (MAP.s1 - MAP.s0);
-    const dx = -sunDir.x / sunDir.y, ds = sunDir.z / sunDir.y;    // Schattenrichtung pro Meter Höhe
-    g.globalCompositeOperation = 'lighter';
+    const ux = -sunDir.x / sunDir.y, us = sunDir.z / sunDir.y;       // Schattenlänge pro Meter Höhe
+    const l = Math.hypot(ux, us), nx = -us / l, ns = ux / l;
     for (const t of trees) {
-      const h = 6 * t.k;
-      for (let i = 0; i < 7; i++) {
-        const u = i / 7, x = t.x + dx * h * u * 0.75, s = t.s + ds * h * u * 0.75, r = (1.9 - u * 1.5) * t.k;
-        const cx = (x - MAP.x0) * px, cy = (s - MAP.s0) * py;
-        g.save(); g.translate(cx, cy); g.scale(px * r, py * r);
-        const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-        gr.addColorStop(0, 'rgba(255,255,255,.34)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-        g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 1, 0, 7); g.fill(); g.restore();
-      }
+      // die Piste fällt ab: Schatten bergab werden etwas länger
+      const h = t.h * 1.04, w = h * 0.4, k = 1 / (1 - 0.24 * us);
+      const ax = ux * h * k, as = us * h * k;
+      g.setTransform(nx * w * px / 96, ns * w * py / 96, -ax * px / 240, -as * py / 240,
+        (t.x - MAP.x0 + ax - nx * w / 2) * px, (t.s - MAP.s0 + as - ns * w / 2) * py);
+      g.globalAlpha = 0.95;
+      g.drawImage(shape[t.v], 0, 0);
+      // Umgebungsschatten am Stamm
+      g.setTransform(px * w * 0.55, 0, 0, py * w * 0.55, (t.x - MAP.x0) * px, (t.s - MAP.s0) * py);
+      g.globalAlpha = 0.55;
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+      gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 1, 0, 7); g.fill();
     }
   });
   const t = texture(c, { color: false });
@@ -92,14 +103,23 @@ export function createTracks(renderer) {
   };
 }
 
-function snowMaterial(tracks, shade) {
-  const detail = noiseNormal(512, 24, 7);
+// Kicker, deren Markierung gerade gezeichnet wird (die nächsten vier)
+const kickA = Array.from({ length: 4 }, () => new THREE.Vector4(0, -9999, 0, 0));
+const kickB = [0, 0, 0, 0];
+export function focusTerrain(sNow) {
+  const near = KICKERS.filter((k) => k.s + k.table > sNow - 12).slice(0, 4);
+  for (let i = 0; i < 4; i++) {
+    const k = near[i];
+    if (k) { kickA[i].set(k.x, k.s, k.w / 2, k.len); kickB[i] = k.table; } else kickA[i].set(0, -9999, 0, 0);
+  }
+}
+
+function snowMaterial(tracks, shade, tex) {
   const uniforms = {
-    uDetail: { value: detail }, uTracks: { value: tracks.texture }, uShade: { value: shade },
-    uKick: { value: KICKERS.map((k) => new THREE.Vector4(k.x, k.s, k.w / 2, k.len)) },
-    uKick2: { value: KICKERS.map((k) => k.table) },
+    uSnow: { value: tex.snow }, uPowder: { value: tex.powder }, uTracks: { value: tracks.texture }, uShade: { value: shade },
+    uKick: { value: kickA }, uKick2: { value: kickB }, uSunV: { value: SUN_DIR },
   };
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0, envMapIntensity: 0.5 });
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0, envMapIntensity: 1 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
@@ -108,79 +128,76 @@ function snowMaterial(tracks, shade) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vW;
-        uniform sampler2D uDetail, uTracks, uShade;
-        uniform vec4 uKick[${KICKERS.length}];
-        uniform float uKick2[${KICKERS.length}];
+        uniform sampler2D uSnow, uPowder, uTracks, uShade;
+        uniform vec4 uKick[4]; uniform float uKick2[4]; uniform vec3 uSunV;
+        float gShade;
         float hsh(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
         float line(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - f, w + f, abs(d)); }
         vec2 trackUV(vec2 xs){ return vec2((xs.x + 20.0) / 40.0, (xs.y - (${MAP.s0.toFixed(1)})) / ${(MAP.s1 - MAP.s0).toFixed(1)}); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 xs = vec2(vW.x, -vW.z);
-        float inRun = 1.0 - smoothstep(${(HALF_WIDTH - 0.3).toFixed(1)}, ${(HALF_WIDTH + 1.5).toFixed(1)}, abs(vW.x));
-        float patchy = texture2D(uDetail, xs * 0.021).a;
-        diffuseColor.rgb = mix(vec3(0.80, 0.83, 0.89), vec3(0.90, 0.92, 0.95), smoothstep(0.3, 0.72, patchy));
+        float camD = length(vViewPosition);
+        float edge = abs(vW.x) + sin(xs.y * 0.21) * 0.35 + sin(xs.y * 0.83) * 0.16;
+        float inRun = 1.0 - smoothstep(${(HALF_WIDTH - 0.1).toFixed(1)}, ${(HALF_WIDTH + 0.8).toFixed(1)}, edge);
+        // zwei gescannte Schneeoberflächen: feine auf der Piste, Pulver daneben
+        vec3 s1 = texture2D(uSnow, xs * 0.40).xyz, s2 = texture2D(uPowder, xs * 0.17).xyz, s3 = texture2D(uSnow, xs.yx * 0.057).xyz;
+        float det = mix(s2.z, s1.z, inRun) - 0.5, big = s3.z - 0.5;
+        diffuseColor.rgb = vec3(0.90, 0.915, 0.94) * (1.0 + det * mix(0.30, 0.16, inRun) + big * 0.10);
         float inTrack = step(abs(vW.x), 19.9);
         float tr = texture2D(uTracks, trackUV(xs)).r * inTrack;
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.80, 0.93), tr);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.80, 0.86, 0.95), tr);
         // Park-Markierungen (Farbe im Schnee)
-        float wob = (texture2D(uDetail, xs * 0.31).a - 0.5) * 0.12;
-        for (int i = 0; i < ${KICKERS.length}; i++) {
+        float wob = det * 0.10;
+        for (int i = 0; i < 4; i++) {
           vec4 k = uKick[i];
           float dx = abs(xs.x - k.x), ds = xs.y - k.y;
           if (dx > k.z + 0.6 || ds < -k.w - 2.0 || ds > uKick2[i] + 2.0) continue;
           float across = 1.0 - smoothstep(k.z - 0.08, k.z + 0.02, dx + wob);
           float blue = line(ds + 0.28 + wob, 0.2) * across;
-          blue = max(blue, line(dx - k.z + 0.2 + wob, 0.09) * step(-k.w, ds) * step(ds, 0.0));
-          float dash = line(ds + k.w + 0.5, 0.12) * across * step(0.5, fract(xs.x * 1.4));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.16, 0.72), max(blue, dash) * 0.92);
-          float red = line(ds - uKick2[i] + wob, 0.22) * across;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.03, 0.06), red * 0.9);
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.90, 0.94, 1.0), across * step(-k.w, ds) * step(ds, 0.0));
+          blue = max(blue, line(dx - k.z + 0.2 + wob, 0.07) * step(-k.w, ds) * step(ds, 0.0));
+          float dash = line(ds + k.w + 0.5, 0.10) * across * step(0.5, fract(xs.x * 1.4));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.15, 0.62) * (0.9 + det), max(blue, dash) * 0.88);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.03, 0.05), line(ds - uKick2[i] + wob, 0.16) * across * 0.8);
         }
-        // Zielbereich: kariertes Band
         float fin = line(vW.z + ${FINISH.toFixed(1)}, 0.7) * inRun;
         float chk = step(0.5, fract((floor(xs.x * 1.6) + floor(xs.y * 1.6)) * 0.5));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02 + chk * 0.8), fin);
-        // gebackene Schatten der Bäume: kühles Blau
-        float sm = texture2D(uShade, vec2((vW.x - (${MAP.x0.toFixed(1)})) / ${(MAP.x1 - MAP.x0).toFixed(1)}, (xs.y - (${MAP.s0.toFixed(1)})) / ${(MAP.s1 - MAP.s0).toFixed(1)})).r;
-        float treeShade = clamp(sm * 1.25, 0.0, 1.0);
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.30, 0.42, 0.68), treeShade);`)
+        vec2 shUv = vec2((vW.x - (${MAP.x0.toFixed(1)})) / ${(MAP.x1 - MAP.x0).toFixed(1)}, (xs.y - (${MAP.s0.toFixed(1)})) / ${(MAP.s1 - MAP.s0).toFixed(1)});
+        gShade = clamp(texture2D(uShade, shUv).r * 1.06, 0.0, 1.0);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
-          float dist = length(vViewPosition);
-          vec3 d1 = texture2D(uDetail, xs * 0.11).xyz * 2.0 - 1.0;
-          vec3 d2 = texture2D(uDetail, xs * 0.73).xyz * 2.0 - 1.0;
-          vec3 pert = vec3(d1.x, 0.0, -d1.y) * (0.10 + (1.0 - inRun) * 0.28) + vec3(d2.x, 0.0, -d2.y) * 0.13 * (1.0 - smoothstep(20.0, 70.0, dist));
-          // Pistenraupen-Rillen
-          float groove = xs.x * 6.2831853 / 0.19;
-          float aa = 1.0 - smoothstep(0.8, 2.6, fwidth(groove));
-          pert.x += cos(groove) * 0.20 * aa * inRun * (1.0 - tr);
-          // Spur als Rinne
-          float e = 0.09;
+          float near = 1.0 - smoothstep(18.0, 80.0, camD);
+          vec2 p = (s1.xy * 2.0 - 1.0) * mix(0.25, 0.34, inRun) * near + (s2.xy * 2.0 - 1.0) * mix(0.55, 0.10, inRun) + (s3.xy * 2.0 - 1.0) * 0.34;
+          vec3 pert = vec3(p.x, 0.0, -p.y);
+          // Pistenraupe: feine Rillen und alle 4,6 m eine Naht
+          float g = xs.x * 6.2831853 / 0.075, aa = (1.0 - smoothstep(0.3, 1.0, fwidth(g))) * (1.0 - smoothstep(9.0, 26.0, camD));
+          float lane = abs(fract(xs.x / 4.6 + 0.5) - 0.5) * 4.6;
+          pert.x += (cos(g) * 0.17 * aa + sin(lane * 22.0) * exp(-lane * 9.0) * 0.5) * inRun * (1.0 - tr) * (0.7 + det);
+          float e = 0.08;
           float tx = texture2D(uTracks, trackUV(xs + vec2(e, 0.0))).r - texture2D(uTracks, trackUV(xs - vec2(e, 0.0))).r;
           float ts = texture2D(uTracks, trackUV(xs + vec2(0.0, 0.35))).r - texture2D(uTracks, trackUV(xs - vec2(0.0, 0.35))).r;
-          pert += vec3(tx, 0.0, -ts * 0.4) * 0.85 * inTrack + vec3(d2.x, 0.0, d2.y) * tr * 0.45;
+          pert += vec3(tx, 0.0, -ts * 0.4) * 1.1 * inTrack + vec3(p.x, 0.0, -p.y) * tr * 0.8;
           normal = normalize(normal + (viewMatrix * vec4(pert, 0.0)).xyz);
         }`)
+      // Baumschatten nehmen nur das Sonnenlicht weg, das Himmelsblau bleibt
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= 1.0 - gShade * 0.94;
+        reflectedLight.directSpecular *= 1.0 - gShade;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        {
+        if (camD < 34.0) {
           // Eiskristalle: winzige Spiegel, die je nach Blickwinkel aufblitzen
-          float dist = length(vViewPosition);
-          if (dist < 45.0) {
-            vec3 cell = floor(vW * 38.0);
-            float g = hsh(cell);
-            vec3 vd = normalize(cameraPosition - vW);
-            float tw = fract(g * 57.0 + dot(vd, vec3(11.0, 7.0, 13.0)));
-            float spark = step(0.965, g) * pow(max(0.0, 1.0 - abs(tw - 0.5) * 9.0), 2.0);
-            totalEmissiveRadiance += vec3(2.6, 2.3, 2.0) * spark * (1.0 - dist / 45.0) * (1.0 - treeShade);
-          }
-          totalEmissiveRadiance += vec3(0.016, 0.028, 0.055);
+          vec3 vd = normalize(cameraPosition - vW);
+          // Kristallgröße wächst stufenweise mit der Entfernung, damit kein Moiré entsteht
+          float g = hsh(floor(vW * 60.0 / exp2(max(0.0, ceil(log2(camD / 3.0))))));
+          float tw = fract(g * 57.0 + dot(vd, vec3(11.0, 7.0, 13.0)));
+          float spark = step(0.972, g) * pow(max(0.0, 1.0 - abs(tw - 0.5) * 9.0), 2.0);
+          totalEmissiveRadiance += vec3(1.9, 1.8, 1.65) * spark * (1.0 - camD / 34.0) * (1.0 - gShade);
         }`);
   };
   return m;
 }
 
-export function buildTerrain(scene, tracks, shade) {
+export function buildTerrain(scene, tracks, shade, tex) {
   const xs = new Set(), ss = new Set();
   for (let x = -19; x <= 19; x += 0.8) xs.add(Math.round(x * 100) / 100);
   for (let x = 20; x <= 48; x += 1.6) { xs.add(x); xs.add(-x); }
@@ -208,19 +225,42 @@ export function buildTerrain(scene, tracks, shade) {
   full.setIndex(all);
   full.computeVertexNormals();
   const norA = full.getAttribute('normal');
-  const material = snowMaterial(tracks, shade);
+  const material = snowMaterial(tracks, shade, tex);
   const perRow = (nx - 1) * 6;
+  const keepX = X.map((x, i) => i).filter((i) => i === 0 || i === nx - 1 || i % 4 === 0);
+  const chunks = [];
   for (let j = 0; j < ns - 1;) {
     let j1 = j + 1;
     while (j1 < ns - 1 && S[j1] - S[j] < 70) j1++;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', posA); g.setAttribute('normal', norA);
-    g.setIndex(all.slice(j * perRow, j1 * perRow));
+    const coarse = [];
+    const rows = [];
+    for (let k = j; k < j1; k += 3) rows.push(k);
+    rows.push(j1);
+    for (let r = 0; r < rows.length - 1; r++) {
+      for (let i = 0; i < keepX.length - 1; i++) {
+        const a = rows[r] * nx + keepX[i], b = rows[r] * nx + keepX[i + 1], d = rows[r + 1] * nx + keepX[i], e = rows[r + 1] * nx + keepX[i + 1];
+        coarse.push(a, b, d, b, e, d);
+      }
+    }
     const mid = (S[j] + S[j1]) / 2;
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, groundHeight(0, mid) - 10, -mid), 110);
-    const mesh = new THREE.Mesh(g, material);
-    mesh.receiveShadow = true;
-    scene.add(mesh);
+    const sphere = new THREE.Sphere(new THREE.Vector3(0, groundHeight(0, mid) - 10, -mid), 110);
+    const make = (index) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', posA); g.setAttribute('normal', norA);
+      g.setIndex(index); g.boundingSphere = sphere;
+      const mesh = new THREE.Mesh(g, material);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return mesh;
+    };
+    chunks.push({ s0: S[j], s1: S[j1], fine: make(all.slice(j * perRow, j1 * perRow)), coarse: make(coarse) });
     j = j1;
   }
+  return (sNow) => {
+    focusTerrain(sNow);
+    for (const c of chunks) {
+      const near = c.s0 < sNow + 170 && c.s1 > sNow - 90;
+      c.fine.visible = near; c.coarse.visible = !near;
+    }
+  };
 }

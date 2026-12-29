@@ -3,9 +3,11 @@
 // =====================================================================
 import * as THREE from '../vendor/three.min.js';
 import { FINISH, groundHeight } from './track.js';
-import { bakeSky, SUN_DIR, HORIZON } from './gfx/sky.js';
+import { SUN_DIR, SUN_COLOR, SUN_POWER, HAZE } from './gfx/sky.js';
+import { loadWorld } from './gfx/world.js';
 import { buildTerrain, createTracks, shadeMap } from './gfx/terrain.js';
-import { buildScenery, treeSpots } from './gfx/scenery.js';
+import { buildScenery } from './gfx/scenery.js';
+import { treeSpots } from './gfx/trees.js';
 import { RiderModel, COLORS } from './gfx/rider.js';
 import { createFx } from './gfx/fx.js';
 import { createPost } from './gfx/post.js';
@@ -14,12 +16,12 @@ import { lerp, clamp } from './gfx/noise.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 export const QUALITY = {
-  high: { label: 'Hoch', dpr: 2, msaa: 4, bloom: true, shadow: 2048, cube: 1536 },
-  medium: { label: 'Mittel', dpr: 1.5, msaa: 4, bloom: true, shadow: 1024, cube: 1024, thin: 2 },
-  low: { label: 'Niedrig', dpr: 1, msaa: 0, bloom: false, shadow: 1024, cube: 512, thin: 3 },
+  high: { label: 'Hoch', dpr: 2.5, msaa: 4, bloom: true, shadow: 2048, thin: 1 },
+  medium: { label: 'Mittel', dpr: 2, msaa: 4, bloom: false, shadow: 1024, thin: 1 },
+  low: { label: 'Niedrig', dpr: 1.4, msaa: 2, bloom: false, shadow: 1024, thin: 2, small: true },
 };
 
-export function createView(canvas, qualityName = 'auto', onLost = () => {}) {
+export async function createView(canvas, qualityName = 'auto', onLost = () => {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   const auto = !QUALITY[qualityName];
@@ -30,26 +32,25 @@ export function createView(canvas, qualityName = 'auto', onLost = () => {}) {
   renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
-  const sky = bakeSky(renderer, Math.min(q.cube, renderer.capabilities.maxCubemapSize));
+  const world = await loadWorld(renderer, !!q.small), sky = world.sky;
   scene.add(sky.dome);
   scene.environment = sky.env;
-  scene.environmentIntensity = 0.62;
-  scene.fog = new THREE.Fog(HORIZON.clone(), 70, 340);
+  scene.environmentIntensity = 0.68;
+  scene.fog = new THREE.FogExp2(HAZE.clone(), 0.00048);
 
-  const sun = new THREE.DirectionalLight(0xffe0b4, 3.0);
+  const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_POWER);
   sun.castShadow = true;
   sun.shadow.mapSize.set(q.shadow, q.shadow);
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -17; sc.right = sc.top = 17; sc.near = 1; sc.far = 110;
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.035; sun.shadow.radius = 3;
-  scene.add(sun, sun.target, new THREE.HemisphereLight(0x9cc4ff, 0x55627f, 0.5));
+  scene.add(sun, sun.target);
 
-  const camera = new THREE.PerspectiveCamera(60, 2, 0.25, 360);
-  // auf schwächeren Geräten den hinteren Wald ausdünnen
-  const spots = treeSpots().filter((t, i) => !q.thin || Math.abs(t.x) < 29 || i % q.thin === 0);
+  const camera = new THREE.PerspectiveCamera(60, 2, 0.25, 1500);
+  const spots = treeSpots(q.thin);
   const tracks = createTracks(renderer);
-  buildTerrain(scene, tracks, shadeMap(spots.filter((t) => Math.abs(t.x) < 46), SUN_DIR));
-  const scenery = buildScenery(scene, spots);
+  const terrain = buildTerrain(scene, tracks, shadeMap(spots.filter((t) => Math.abs(t.x) < 60), SUN_DIR, world.trees, !!q.small), world);
+  const scenery = buildScenery(scene, spots, world);
   const fx = createFx(scene);
   const post = createPost(renderer, scene, camera);
   tracks.clear();
@@ -75,16 +76,20 @@ export function createView(canvas, qualityName = 'auto', onLost = () => {}) {
     frames++; clock += dt; if (dt > 1 / 40) slow++;
     if (clock < 4) return;
     if (frames > 20 && slow / frames > 0.6) {
-      if (q.dpr > 1) q.dpr = Math.max(1, q.dpr - 0.35);
-      else if (q.msaa) q.msaa = 0;
+      // erst Nachbearbeitung sparen, die Schärfe bleibt so lange wie möglich
+      const now = Math.min(window.devicePixelRatio || 1, q.dpr);
+      if (now > 1.7) q.dpr = 1.7;
       else if (q.bloom) q.bloom = false;
+      else if (q.msaa > 2) q.msaa = 2;
+      else if (now > 1.3) q.dpr = 1.3;
+      else if (now > 1) q.dpr = 1;
       apply();
     }
     frames = 0; clock = 0; slow = 0;
   }
 
   return {
-    scene, camera, renderer,
+    scene, camera, renderer, post,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, quality: q }),
     setRiders(riders) {
       for (const m of models) scene.remove(m.root);
@@ -102,7 +107,7 @@ export function createView(canvas, qualityName = 'auto', onLost = () => {}) {
       apply();
     },
     burst(x, y, z, n, speed) { fx.burst(x, y, z, n, speed); },
-    shake(v) { shake = Math.max(shake, v); flash = Math.max(flash, v > 0.9 ? 0.16 : 0); },
+    shake(v) { shake = Math.max(shake, v); flash = Math.max(flash, v > 0.9 ? 0.07 : 0); },
     snap(R) {
       cam.set(R.x * 0.88, R.y + 2.0, -R.s + 4.6 * dist);
       look.set(R.x, R.y + 0.45, -R.s - 5);
@@ -143,11 +148,13 @@ export function createView(canvas, qualityName = 'auto', onLost = () => {}) {
         const shot = cine === 'menu' ? Math.floor(cineT / 6) % 3 : 0;
         const a = cineT * 0.22;
         if (cine === 'finish') tmp.set(R.x + Math.sin(a * 1.6) * 5, R.y + 1.9, -R.s + Math.cos(a * 1.6) * 5);
-        else if (shot === 0) tmp.set(R.x + 3.4, R.y + 1.2 + air * 0.4, -R.s - 4.2);
-        else if (shot === 1) tmp.set(R.x - 5.2, R.y + 1.6, -R.s + 1.5);
-        else tmp.set(R.x + 1.5, R.y + 4.5, -R.s + 8);
-        cam.lerp(tmp, Math.min(1, dt * 2.6));
-        look.lerp(tmp.set(R.x, R.y + 0.9, -R.s), Math.min(1, dt * 7));
+        // Menü: immer mit Blick auf die Berge, Fahrer rechts neben dem Text
+        else if (shot === 0) tmp.set(R.x - 0.5, R.y + 1.05, -R.s + 3.7);
+        else if (shot === 1) tmp.set(R.x + 1.7, R.y + 0.8, -R.s + 3.4);
+        else tmp.set(R.x - 1.2, R.y + 1.7, -R.s + 5.2);
+        cam.lerp(tmp, Math.min(1, dt * (cine === 'menu' ? 9 : 2.6)));
+        const side = cine === 'menu' && W > H ? 0.42 * Math.hypot(cam.x - R.x, cam.z + R.s) : 0;
+        look.lerp(tmp.set(R.x - side, R.y + (cine === 'menu' ? 1.15 : 0.9), -R.s), Math.min(1, dt * 7));
       } else {
         const back = (4.5 + Math.min(air, 6) * 0.3) * dist;
         const cz = -R.s + back;
@@ -173,6 +180,7 @@ export function createView(canvas, qualityName = 'auto', onLost = () => {}) {
       sun.position.set(R.x, g, -R.s - 6).addScaledVector(SUN_DIR, 55);
       sun.target.position.set(R.x, g, -R.s - 6);
 
+      terrain(R.s);
       scenery(time, R.s, cheer);
       fx.update(dt, time, camera, H * renderer.getPixelRatio(), camera.fov);
       renderer.info.reset();

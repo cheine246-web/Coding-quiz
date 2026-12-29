@@ -3,134 +3,37 @@ import * as THREE from '../../vendor/three.min.js';
 import { mergeGeometries, RoundedBoxGeometry } from '../../vendor/three.min.js';
 import { KICKERS, RAILS, HALF_WIDTH, FINISH, END, START, groundHeight, railHeight } from '../track.js';
 import { mulberry, clamp } from './noise.js';
-import { branchTexture, texture, banner, fanTexture } from './textures.js';
+import { texture, banner } from './textures.js';
+import { buildTrees } from './trees.js';
 import { visHeight } from './terrain.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const std = (color, o = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.7, metalness: 0 }, o));
 
-// ---------- Bäume ----------
-export function treeSpots() {
-  const rnd = mulberry(11), out = [];
-  for (let s = START - 25; s < END + 30; s += 2.3) {
-    for (const side of [-1, 1]) {
-      if (rnd() < 0.62) out.push({ x: side * (HALF_WIDTH + 5.5 + rnd() * 8), s: s + rnd() * 2, k: 0.7 + rnd() * 0.75, v: (rnd() * 3) | 0, r: rnd() * 7 });
-      if (rnd() < 0.8) out.push({ x: side * (HALF_WIDTH + 13 + rnd() * 18), s: s + rnd() * 2, k: 0.9 + rnd() * 0.9, v: (rnd() * 3) | 0, r: rnd() * 7 });
-      if (rnd() < 0.5) out.push({ x: side * (HALF_WIDTH + 30 + rnd() * 30), s: s + rnd() * 2, k: 1 + rnd(), v: (rnd() * 3) | 0, r: rnd() * 7 });
+// ---------- Felsen (3D-Scans) mit Schneehaube ----------
+function buildRocks(scene, rocks) {
+  const rnd = mulberry(23);
+  rocks.forEach(({ geo, map, normalMap }, kind) => {
+    const mat = std(0xffffff, { map, normalMap, roughness: 0.95 });
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vUpN;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvUpN = normalize(mat3(instanceMatrix) * normal);');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vUpN; float gSnow;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          gSnow = smoothstep(0.42, 0.62, vUpN.y + (diffuseColor.g - 0.3) * 0.5);
+          diffuseColor.rgb = mix(diffuseColor.rgb * 0.8, vec3(0.88, 0.90, 0.94), gSnow);`)
+        .replace('#include <normal_fragment_maps>', 'vec3 n0 = normal;\n#include <normal_fragment_maps>\nnormal = normalize(mix(normal, n0, gSnow * 0.75));');
+    };
+    const n = 70, im = new THREE.InstancedMesh(geo, mat, n);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion();
+    for (let i = 0; i < n; i++) {
+      const x = (rnd() < 0.5 ? -1 : 1) * (HALF_WIDTH + 3.5 + rnd() * 22), s = START + rnd() * (END - START), k = 0.9 + Math.pow(rnd(), 2.5) * (kind ? 3.2 : 5);
+      m.compose(V(x, visHeight(x, s) - 0.17 * k, -s), q.setFromAxisAngle(V(0, 1, 0), rnd() * 7), V(k, k, k));
+      im.setMatrixAt(i, m);
     }
-  }
-  return out;
-}
-
-// eine Tanne aus Zweig-Karten: Etagen nach oben kleiner, Zweige hängen nach unten
-function firGeometry(seed, tiers, per) {
-  const rnd = mulberry(seed);
-  const pos = [], uv = [], nor = [], col = [], idx = [];
-  const H = 6.2;
-  for (let t = 0; t < tiers; t++) {
-    const f = t / (tiers - 1), y = 0.75 + f * (H - 1.2), len = 2.15 * Math.pow(1 - f, 0.82) + 0.42;
-    for (let b = 0; b < per; b++) {
-      const a = (b / per) * Math.PI * 2 + t * 2.4 + rnd() * 0.5, L = len * (0.82 + rnd() * 0.36);
-      const dir = V(Math.cos(a), 0, Math.sin(a)), side = V(-dir.z, 0, dir.x);
-      const droop = 0.28 + rnd() * 0.22 + (1 - f) * 0.12, wid = L * 0.46;
-      const pts = [
-        [dir.clone().multiplyScalar(0.05).setY(y + 0.12), 0.0],
-        [dir.clone().multiplyScalar(L * 0.55).setY(y - L * droop * 0.42), 0.55],
-        [dir.clone().multiplyScalar(L).setY(y - L * droop * 0.62), 1.0],
-      ];
-      const base = pos.length / 3;
-      const shade = 0.62 + f * 0.38 + rnd() * 0.1;
-      pts.forEach(([p, v], i) => {
-        for (const s of [-1, 1]) {
-          const q = p.clone().addScaledVector(side, s * wid);
-          if (i === 1) q.y -= 0.1;
-          pos.push(q.x, q.y, q.z); uv.push(s < 0 ? 0 : 1, v);
-          const n = V(dir.x, 0.85, dir.z).addScaledVector(side, s * 0.35).normalize();
-          nor.push(n.x, n.y, n.z);
-          const c = shade * (i === 0 ? 0.55 : 1);
-          col.push(c, c, c);
-        }
-      });
-      for (let i = 0; i < 2; i++) {
-        const k = base + i * 2;
-        idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-      }
-    }
-  }
-  // Wipfel: zwei gekreuzte Karten
-  for (const a of [0, Math.PI / 2]) {
-    const side = V(Math.cos(a), 0, Math.sin(a)), base = pos.length / 3;
-    for (const [y, v] of [[H - 1.0, 0], [H + 0.35, 1]]) {
-      for (const s of [-1, 1]) {
-        pos.push(side.x * s * 0.34, y, side.z * s * 0.34); uv.push(s < 0 ? 0 : 1, v);
-        nor.push(side.x * s * 0.5, 0.8, side.z * s * 0.5); col.push(1, 1, 1);
-      }
-    }
-    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  return g;
-}
-
-function buildTrees(scene, spots) {
-  const tex = texture(branchTexture(3, 0.85), { aniso: 4 });
-  const leaf = std(0xffffff, { map: tex, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.42, roughness: 0.95, envMapIntensity: 0.45, emissive: 0x071413 });
-  leaf.alphaToCoverage = true;
-  // Normalen auf der Rückseite nicht umdrehen, sonst werden Zweige von unten schwarz
-  leaf.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
-  };
-  const trunkGeo = new THREE.CylinderGeometry(0.06, 0.24, 5.2, 7); trunkGeo.translate(0, 2.5, 0);
-  const trunk = std(0x3b281c, { roughness: 1 });
-  const variants = [firGeometry(1, 13, 7), firGeometry(2, 11, 6), firGeometry(3, 15, 7)];
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = V(0, 1, 0);
-  for (let a = START - 25; a < END + 30; a += 110) {
-    for (let v = 0; v < 3; v++) {
-      const part = spots.filter((t) => t.v === v && t.s >= a && t.s < a + 110);
-      if (!part.length) continue;
-      for (const [geo, mat] of [[variants[v], leaf], [trunkGeo, trunk]]) {
-        const im = new THREE.InstancedMesh(geo, mat, part.length);
-        part.forEach((t, i) => {
-          m.compose(V(t.x, visHeight(t.x, t.s) - 0.25, -t.s), q.setFromAxisAngle(up, t.r), V(t.k, t.k * (0.9 + (t.r % 1) * 0.25), t.k));
-          im.setMatrixAt(i, m);
-        });
-        im.computeBoundingSphere();
-        scene.add(im);
-      }
-    }
-  }
-}
-
-function buildRocks(scene) {
-  const rnd = mulberry(23), geo = new THREE.IcosahedronGeometry(1, 3);
-  const p = geo.getAttribute('position'), col = new Float32Array(p.count * 3), v = V();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const n = 1 + 0.32 * Math.sin(v.x * 3.1 + v.y * 5.3) * Math.sin(v.z * 4.2) + 0.16 * Math.sin(v.x * 9 + v.z * 7 + v.y * 8);
-    v.multiplyScalar(n); v.y *= 0.62;
-    p.setXYZ(i, v.x, v.y, v.z);
-  }
-  geo.computeVertexNormals();
-  const no = geo.getAttribute('normal');
-  for (let i = 0; i < p.count; i++) {
-    const snow = no.getY(i) > 0.55;
-    col.set(snow ? [0.82, 0.86, 0.94] : [0.09, 0.095, 0.11], i * 3);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const im = new THREE.InstancedMesh(geo, std(0xffffff, { vertexColors: true, roughness: 0.92, flatShading: true }), 130);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-  for (let i = 0; i < 130; i++) {
-    const x = (rnd() < 0.5 ? -1 : 1) * (HALF_WIDTH + 4 + rnd() * 24), s = START + rnd() * (END - START), k = 0.4 + Math.pow(rnd(), 3) * 2.6;
-    m.compose(V(x, visHeight(x, s) - 0.1, -s), q.setFromAxisAngle(V(0, 1, 0), rnd() * 7), V(k, k, k));
-    im.setMatrixAt(i, m);
-  }
-  im.receiveShadow = true;
-  scene.add(im);
+    im.receiveShadow = true;
+    scene.add(im);
+  });
 }
 
 // ---------- Aufblasbarer Bogen ----------
@@ -280,33 +183,34 @@ function buildAds(scene) {
   for (let i = 0; i < 8; i++) place(135 + i * 118, i % 2 ? 1 : -1, i + 2);
 }
 
-function buildCrowd(scene) {
-  const rnd = mulberry(77);
-  const looks = [['#e8272f', '#111'], ['#ffc21a', '#1a6dff'], ['#1a6dff', '#fff'], ['#12b86a', '#111'], ['#ff6a00', '#20242e'], ['#b43cff', '#ffc21a'], ['#e9eef8', '#e8272f'], ['#20242e', '#12d8ff']];
-  const geo = new THREE.PlaneGeometry(0.95, 1.9); geo.translate(0, 0.95, 0);
-  const groups = looks.map(([j, h], i) => {
-    const mat = std(0xffffff, { map: fanTexture(j, h, i % 3 === 0), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, emissive: 0x151a28 });
-    mat.alphaToCoverage = true;
-    return { mat, list: [] };
-  });
-  for (let i = 0; i < 620; i++) {
-    const side = i % 2 ? 1 : -1, row = rnd() * 3.6;
-    const x = side * (HALF_WIDTH + 2.6 + row), s = FINISH - 52 + rnd() * 78;
-    groups[(rnd() * groups.length) | 0].list.push({ x, y: groundHeight(x, s) - 0.1 + row * 0.22, s, side, ph: rnd() * 7, k: 0.85 + rnd() * 0.3 });
+function buildCrowd(scene, atlas) {
+  // Zuschauer: vorgerenderte Figuren (Fahrermodell ohne Board), 8 Typen, unten jubelnd
+  const rnd = mulberry(77), lists = Array.from({ length: 16 }, () => []);
+  for (let i = 0; i < 520; i++) {
+    const side = i % 2 ? 1 : -1, row = rnd() * 3.6, s = FINISH - 52 + rnd() * 78;
+    const x = side * (HALF_WIDTH + 2.6 + row);
+    lists[((rnd() * 8) | 0) + (rnd() < 0.42 ? 8 : 0)].push({ x, y: groundHeight(x, s) - 0.1 + row * 0.22, s, side, ph: rnd() * 7, k: 0.92 + rnd() * 0.14 });
   }
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = V(0, 1, 0);
-  const meshes = groups.map((g) => {
-    const im = new THREE.InstancedMesh(geo, g.mat, Math.max(1, g.list.length));
-    im.userData.list = g.list;
+  const mat = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false });
+  mat.alphaToCoverage = true;
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = V(0, 1, 0), col = new THREE.Color();
+  const meshes = lists.map((list, n) => {
+    const geo = new THREE.PlaneGeometry(1.1, 2.2); geo.translate(0, 1.1, 0);
+    const uv = geo.getAttribute('uv');
+    for (let i = 0; i < 4; i++) uv.setXY(i, ((n % 8) + uv.getX(i)) / 8, ((n < 8 ? 1 : 0) + uv.getY(i)) / 2);
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    // links scheint ihnen die Sonne ins Gesicht, rechts stehen sie im Gegenlicht
+    list.forEach((f, i) => im.setColorAt(i, f.side < 0 ? col.setRGB(1.55, 1.5, 1.45) : col.setRGB(0.62, 0.72, 0.9)));
+    im.userData.list = list;
     scene.add(im);
     return im;
   });
   const update = (t, amp) => {
     for (const im of meshes) {
       im.userData.list.forEach((f, i) => {
-        const bob = Math.max(0, Math.sin(t * 8 + f.ph)) * amp;
+        const bob = Math.max(0, Math.sin(t * 7 + f.ph)) * amp;
         q.setFromAxisAngle(up, -f.side * (Math.PI / 2 - 0.55));
-        m.compose(V(f.x, f.y + bob, -f.s), q, V(f.k, f.k, f.k));
+        m.compose(V(f.x, f.y + bob, -f.s), q, V(f.k, f.k * (1 + bob * 0.06), f.k));
         im.setMatrixAt(i, m);
       });
       im.instanceMatrix.needsUpdate = true;
@@ -362,17 +266,39 @@ function buildLift(scene) {
   };
 }
 
-export function buildScenery(scene, spots) {
-  buildTrees(scene, spots);
-  buildRocks(scene);
+// Viele kleine feste Teile zu wenigen Netzen verschmelzen (schont das Handy)
+function mergeStatic(from, to) {
+  const groups = new Map();
+  for (const m of from.children.slice()) {
+    if (!m.isMesh || m.isInstancedMesh || Array.isArray(m.material) || m.userData.base) { to.add(m); continue; }
+    m.updateMatrixWorld(true);
+    let g = m.geometry.clone().applyMatrix4(m.matrixWorld);
+    if (g.index) g = g.toNonIndexed();
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+    const key = m.material.uuid + '|' + Math.floor(-m.getWorldPosition(V()).z / 260) + '|' + m.castShadow;
+    if (!groups.has(key)) groups.set(key, { mat: m.material, cast: m.castShadow, list: [] });
+    groups.get(key).list.push(g);
+  }
+  for (const { mat, cast, list } of groups.values()) {
+    const mesh = new THREE.Mesh(mergeGeometries(list), mat);
+    mesh.castShadow = cast; mesh.receiveShadow = true;
+    to.add(mesh);
+  }
+}
+
+export function buildScenery(target, spots, world) {
+  const scene = new THREE.Group();
+  buildTrees(target, spots, world.trees);
+  buildRocks(scene, world.rocks);
   buildRails(scene);
   const flags = buildFlags(scene);
   buildNets(scene);
   buildAds(scene);
-  const crowd = buildCrowd(scene);
+  const crowd = buildCrowd(scene, world.crowd);
   const lift = buildLift(scene);
   arch(scene, 7, 'GIPFEL KING', 'START', '#0b2b78', '#1a6dff', 0x1456e0, '#fff');
   arch(scene, FINISH, 'FINISH', 'GIPFEL PARK OPEN', '#ff7a00', '#ff2e5b', 0xf0332b, '#fff');
+  mergeStatic(scene, target);
   return (time, sNow, cheer) => {
     flags(time, sNow);
     lift(time);

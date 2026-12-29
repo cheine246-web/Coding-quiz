@@ -73,6 +73,10 @@ export function createFx(scene) {
   const sp = new THREE.BufferAttribute(new Float32Array(N * 3), 3);
   sg.setAttribute('position', sp);
   const flakes = new THREE.Points(sg, new THREE.PointsMaterial({ map: dot, color: 0xffffff, size: 0.1, transparent: true, opacity: 0.85, depthWrite: false }));
+  // Flocken direkt vor der Linse würden das ganze Bild verschleiern: Größe begrenzen, ganz nahe ausblenden
+  flakes.material.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\ngl_PointSize = min(gl_PointSize, 22.0);\nif (-mvPosition.z < 1.2) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);');
+  };
   flakes.frustumCulled = false;
   scene.add(flakes);
   const wrap = (v, m) => ((v % m) + m) % m;
@@ -81,7 +85,7 @@ export function createFx(scene) {
     // große Wolke (Landung, Sturz)
     burst(x, y, z, n, speed) {
       for (let k = 0; k < n * 0.6; k++) {
-        powder.spawn(x + rnd(1), y + Math.random() * 0.2, z + rnd(1), { color: [0.92, 0.95, 1.0], life: 0.6 + Math.random() * 0.7, vx: rnd(speed), vy: Math.random() * speed * 0.34, vz: rnd(speed) - 2, s0: 0.35, s1: 1.7 + Math.random(), a: 0.75, g: 1.6, drag: 2.2 });
+        powder.spawn(x + rnd(1), y + Math.random() * 0.2, z + rnd(1), { color: [0.92, 0.95, 1.0], life: 0.6 + Math.random() * 0.7, vx: rnd(speed), vy: Math.random() * speed * 0.34, vz: rnd(speed) - 2, s0: 0.25, s1: 1.2 + Math.random() * 0.9, a: 0.30, g: 1.6, drag: 2.2 });
       }
       for (let k = 0; k < n; k++) {
         grains.spawn(x + rnd(0.8), y + 0.05, z + rnd(0.8), { color: [1, 1, 1], life: 0.4 + Math.random() * 0.6, vx: rnd(speed * 1.6), vy: Math.random() * speed * 0.8, vz: rnd(speed * 1.6) - 3, s0: 0.11, s1: 0.04, a: 1, g: 9, drag: 0.4 });
@@ -91,7 +95,7 @@ export function createFx(scene) {
     spray(x, y, z, side, power, vx, vz) {
       const n = 1 + Math.round(power * 3);
       for (let k = 0; k < n; k++) {
-        powder.spawn(x + rnd(0.4), y + 0.05, z + rnd(0.5), { color: [0.93, 0.96, 1.0], life: 0.35 + Math.random() * 0.45, vx: vx * 0.6 + side * power * 3 + rnd(1.2), vy: 0.4 + Math.random() * power * 2.4, vz: vz * 0.6 + rnd(1.2), s0: 0.16, s1: 0.5 + power * 0.9, a: 0.3 + power * 0.45, g: 3.5, drag: 1.6 });
+        powder.spawn(x + rnd(0.4), y + 0.05, z + rnd(0.5), { color: [0.93, 0.96, 1.0], life: 0.35 + Math.random() * 0.45, vx: vx * 0.6 + side * power * 3 + rnd(1.2), vy: 0.4 + Math.random() * power * 2.4, vz: vz * 0.6 + rnd(1.2), s0: 0.14, s1: 0.45 + power * 0.8, a: 0.16 + power * 0.26, g: 3.5, drag: 1.6 });
         if (power > 0.3) grains.spawn(x + rnd(0.3), y + 0.05, z + rnd(0.3), { color: [1, 1, 1], life: 0.3 + Math.random() * 0.3, vx: vx * 0.7 + side * power * 5 + rnd(2), vy: 1 + Math.random() * 3, vz: vz * 0.7 + rnd(2), s0: 0.07, s1: 0.03, a: 0.95, g: 10, drag: 0.5 });
       }
     },
