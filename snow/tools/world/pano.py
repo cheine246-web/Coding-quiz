@@ -63,7 +63,7 @@ if NT:
         po=bpy.data.objects.new('p%d'%v,pm); bpy.context.collection.objects.link(po); to.parent=po; po.instance_type='FACES'; po.use_instance_faces_scale=True; po.show_instancer_for_render=False
 cd=bpy.data.cameras.new('c'); cam=bpy.data.objects.new('c',cd); bpy.context.collection.objects.link(cam); s.camera=cam; cd.type='PANO'; cd.clip_end=30000
 cd.panorama_type='EQUIRECTANGULAR'; cd.latitude_min=math.radians(LO); cd.latitude_max=math.radians(HI)
-cam.location=(0,0,float(sys.argv[8]) if len(sys.argv)>8 else 560); cam.rotation_euler=(math.pi/2,0,0)      # Bildmitte = +Y
+cam.location=(0,0,float(sys.argv[8]) if len(sys.argv)>8 else 560); cam.rotation_euler=(math.pi/2,0,-math.radians(YAW))      # Bildmitte = +Y
 s.render.resolution_x=W; s.render.resolution_y=round(W*(HI-LO)/360); vl=s.view_layers[0]; vl.use_pass_z=True
 s.render.image_settings.media_type='MULTI_LAYER_IMAGE' if hasattr(s.render.image_settings,'media_type') else 'IMAGE'; s.render.image_settings.file_format='OPEN_EXR_MULTILAYER'; s.render.image_settings.color_depth='32'
 s.render.filepath=OUT; bpy.ops.render.render(write_still=True)

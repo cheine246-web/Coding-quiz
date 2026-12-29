@@ -5,6 +5,7 @@ import { mulberry } from './noise.js';
 import { HALF_WIDTH, END, START } from '../track.js';
 import { RANGE } from './sky.js';
 import { visHeight } from './terrain.js';
+import { NIGHT, flood } from './light.js';
 
 export const VIEWS = 16, KINDS = 3;
 const REAL = [9.6, 8.0, 10.6];                                 // Höhe der Vorlagen in Metern
@@ -33,19 +34,19 @@ export function buildTrees(scene, spots, atlas) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, toneMapped: false, fog: true, alphaToCoverage: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { atlas: { value: null } }]),
-    vertexShader: `attribute vec4 tree; attribute vec2 kind; varying vec2 vUv; varying vec3 vCell; varying float vTone;
+    vertexShader: `attribute vec4 tree; attribute vec3 kind; varying vec2 vUv; varying vec3 vCell; varying vec3 vTone;
       #include <fog_pars_vertex>
       void main(){
         vec2 d = normalize(tree.xz - cameraPosition.xz);
         vec3 right = vec3(-d.y, 0.0, d.x);
         vec3 p = tree.xyz + right * position.x * tree.w * ${ASPECT.toFixed(3)} + vec3(0.0, position.y * tree.w, 0.0);
         float a = fract(atan(d.x, -d.y) / 6.2831853) * ${VIEWS}.0;
-        vUv = uv; vCell = vec3(floor(a), fract(a), kind.x); vTone = kind.y;
+        vUv = uv; vCell = vec3(floor(a), fract(a), kind.x); ${NIGHT ? 'vTone = kind.y * (vec3(0.055, 0.085, 0.15) + vec3(0.62, 0.58, 0.50) * kind.z * (1.0 - 0.55 * uv.y));' : 'vTone = vec3(kind.y);'}
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform sampler2D atlas; varying vec2 vUv; varying vec3 vCell; varying float vTone;
+    fragmentShader: `uniform sampler2D atlas; varying vec2 vUv; varying vec3 vCell; varying vec3 vTone;
       #include <fog_pars_fragment>
       vec4 cell(float i){ vec2 o = vec2(mod(i, ${VIEWS}.0), ${KINDS - 1}.0 - floor(vCell.z + 0.5));
         return texture2D(atlas, (o + clamp(vUv, vec2(0.012, 0.004), vec2(0.988, 0.996))) / vec2(${VIEWS}.0, ${KINDS}.0)); }
@@ -70,14 +71,15 @@ export function buildTrees(scene, spots, atlas) {
     g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
     g.setIndex([0, 1, 2, 0, 2, 3]);
-    const tree = new Float32Array(part.length * 4), kind = new Float32Array(part.length * 2);
+    const tree = new Float32Array(part.length * 4), kind = new Float32Array(part.length * 3);
     part.forEach((t, i) => {
       const size = t.h * FRAME;
       tree.set([t.x, visHeight(t.x, t.s) - t.h * SINK - 0.18, -t.s, size], i * 4);
-      kind.set([t.v, 0.86 + t.r * 0.2], i * 2);
+      // nachts fällt etwas Flutlicht auf die Bäume am Pistenrand
+      kind.set([t.v, 0.86 + t.r * 0.2, NIGHT ? flood(0, t.s) * Math.exp(-Math.max(0, Math.abs(t.x) - 20) / 9) : 0], i * 3);
     });
     g.setAttribute('tree', new THREE.InstancedBufferAttribute(tree, 4));
-    g.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 2));
+    g.setAttribute('kind', new THREE.InstancedBufferAttribute(kind, 3));
     g.instanceCount = part.length;
     const mid = (list[from].s + list[to - 1].s) / 2;
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, visHeight(0, mid), -mid), 105);

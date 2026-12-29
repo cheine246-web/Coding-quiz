@@ -1,20 +1,22 @@
 // Himmel und Gebirge: in Blender vorberechnetes Panorama (tools/world/), dazu das passende Licht.
 import * as THREE from '../../vendor/three.min.js';
+import { NIGHT } from './light.js';
 
-// Muss zu tools/world/common.py passen (Sonne rechts hinten, 33° hoch)
-const AZ = 113 * Math.PI / 180, EL = 33 * Math.PI / 180;
+// Tag: muss zu tools/world/common.py passen (Sonne rechts hinten, 33° hoch). Nacht: Flutlicht von oben.
+const AZ = (NIGHT ? 128 : 113) * Math.PI / 180, EL = (NIGHT ? 52 : 33) * Math.PI / 180;
 export const SUN_DIR = new THREE.Vector3(Math.sin(AZ) * Math.cos(EL), Math.sin(EL), -Math.cos(AZ) * Math.cos(EL));
-export const SUN_COLOR = new THREE.Color(1, 0.93, 0.82);
-export const SUN_POWER = 3.4;
+export const SUN_COLOR = NIGHT ? new THREE.Color(1, 0.95, 0.86) : new THREE.Color(1, 0.93, 0.82);
+export const SUN_POWER = NIGHT ? 3.3 : 3.4;
 export const RANGE = 1.6;                                      // Weiß im Bild = Strahldichte 1.6
-export const HAZE = new THREE.Color(0.50, 0.62, 0.80);         // linear, Luftdunst über dem Tal
+export const HAZE = NIGHT ? new THREE.Color(0.045, 0.075, 0.135) : new THREE.Color(0.50, 0.62, 0.80);         // linear, Luftdunst über dem Tal
 const LO = -20, HI = 28;                                       // Höhenwinkel des scharfen Bandes
 
 export async function loadSky(renderer, small) {
   const loader = new THREE.TextureLoader();
   const url = (f) => new URL('../../world/' + f, import.meta.url).href;
   const big = !small && renderer.capabilities.maxTextureSize >= 8192;
-  const [full, band] = await Promise.all([loader.loadAsync(url('sky.webp')), loader.loadAsync(url(big ? 'panorama.webp' : 'panorama_s.webp'))]);
+  const pre = NIGHT ? 'night_' : '';
+  const [full, band] = await Promise.all([loader.loadAsync(url(pre + 'sky.webp')), loader.loadAsync(url(pre + (big ? 'panorama.webp' : 'panorama_s.webp')))]);
   for (const t of [full, band]) {
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = THREE.RepeatWrapping;

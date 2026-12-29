@@ -219,3 +219,45 @@ td { font-family: var(--display); font-style: italic; font-weight: 800; font-siz
   #board { font-size: 13px; min-width: 118px; } .hud-right { flex-direction: row-reverse; gap: 6px; }
   #screen-menu > .menu { max-width: 470px; } .row { gap: 6px; margin-top: 8px; } .small { padding: 6px 9px; }
 }
+
+/* ---------- Strecken, Mehrspieler, Effekte ---------- */
+#levels { display: flex; gap: 10px; margin: 12px 0 10px; }
+.level { flex: 1; position: relative; height: clamp(70px, 21vmin, 104px); padding: 0 0 6px 10px; border: 0; border-radius: 4px; overflow: hidden; color: #fff; text-align: left; display: flex; flex-direction: column; justify-content: flex-end; font-family: var(--display); font-style: italic;
+  background: center/cover; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.35); opacity: .74; text-shadow: 0 1px 6px rgba(0,8,30,.95); }
+.level::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(4,12,34,0) 30%, rgba(4,12,34,.8)); }
+.level > * { position: relative; }
+.level b { font-weight: 900; font-size: 22px; line-height: 1; } .level i { font-weight: 600; font-size: 13px; opacity: .92; }
+.level em { position: absolute; top: 6px; right: 8px; font-size: 14px; font-weight: 900; }
+.level.on { opacity: 1; box-shadow: inset 0 0 0 3px var(--yellow), 0 6px 22px rgba(0,0,0,.35); }
+.level[data-id="park"] { background-image: url(world/thumb_park.webp); } .level[data-id="night"] { background-image: url(world/thumb_night.webp); }
+.starts { display: flex; gap: 8px; } .starts .big { flex: 1; white-space: nowrap; padding-inline: 12px; }
+.big.alt { background: linear-gradient(95deg, #1a8cff, #3b4bff 60%, #8a3cff); box-shadow: 0 8px 26px rgba(50,90,255,.4), inset 0 1px 0 rgba(255,255,255,.45); }
+.big:disabled { filter: grayscale(.8); opacity: .55; }
+.panel.net { max-width: 680px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: end; } .split p { font-size: 13px; margin: 4px 0 8px; opacity: .85; }
+.field { display: flex; align-items: center; gap: 10px; font-size: 14px; margin-bottom: 10px; }
+.field input, .code { background: rgba(255,255,255,.12); color: #fff; border: 0; border-bottom: 2px solid var(--yellow); border-radius: 3px; padding: 6px 10px; font: italic 800 18px var(--display); user-select: text; -webkit-user-select: text; }
+.code { width: 100%; text-align: center; font-size: 32px; letter-spacing: 10px; text-transform: uppercase; }
+#room-code { font: italic 900 clamp(44px, 14vmin, 76px)/1 var(--display); letter-spacing: 8px; margin-right: -8px; color: var(--yellow); }
+#room-map { font: italic 800 16px var(--display); margin: 2px 0 10px; }
+#room-players { text-align: left; min-height: 92px; }
+#room-players .br { font: italic 800 18px/1.3 var(--display); } #room-players .br b { font-size: 14px; margin-left: auto; opacity: .8; } #room-players .br.ok b { color: var(--lime); opacity: 1; }
+#room-players .free { opacity: .35; }
+#net-msg { min-height: 18px; margin-top: 8px; text-align: center; font-size: 13px; color: var(--yellow); }
+.br.gone { opacity: .45; }
+#over-race .wait { opacity: .7; font-weight: 600; font-size: .85em; margin-left: 6px; }
+#scores-map { color: var(--yellow); font-size: .7em; }
+#btn-jump b, #btn-jump i { pointer-events: none; }
+.air #btn-jump { opacity: 1; background: radial-gradient(circle at 50% 35%, rgba(70,170,255,.88), rgba(110,60,255,.78)); }
+.air #btn-jump b { font-size: calc(var(--jump) * .175); letter-spacing: .3px; }
+#cue.tip { animation: none; font-size: 23px; color: #fff; -webkit-text-stroke-width: 4px; white-space: nowrap; }
+#lens { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 2.4s ease-in .5s; }
+#lens.on { opacity: 1; transition: none; }
+#banner.count { animation: count .9s ease-out; }
+@keyframes count { from { transform: scale(1.7); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } to { opacity: .25; } }
+@media (max-height: 430px) {
+  #levels { margin: 8px 0 6px; } .level { height: 74px; } .level b { font-size: 19px; }
+  .split p { font-size: 12px; margin: 0 0 4px; } #room-players { min-height: 78px; } #room-players .br { font-size: 16px; line-height: 1.2; } #room-code { font-size: 50px; } #room-map { margin-bottom: 6px; } .code { font-size: 26px; padding: 3px 8px; }
+}
+@media (max-width: 560px) { .split { grid-template-columns: 1fr; gap: 10px; } }
+@media (max-height: 430px) and (orientation: landscape) { h1 { font-size: 58px; } h1 span { display: inline-block; margin-left: 10px; } .level { height: 84px; } }
