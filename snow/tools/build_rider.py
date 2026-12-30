@@ -1,9 +1,12 @@
-"""Baut models/rider.bin und die Texturen aus den CC0-Daten von MakeHuman.
+"""Baut models/rider.bin und die Texturen aus den CC0-Daten von MakeHuman und der genähten Kleidung.
 
-  npm pack ara3d-data@1.4.0 && tar xzf ara3d-data-1.4.0.tgz
-  MH_ASSETS=package/assets python3 build_rider.py     (braucht numpy, scipy, pillow)
+  npm pack ara3d-data@1.4.0 && tar xzf ara3d-data-1.4.0.tgz && export MH_ASSETS=package/assets
+  python3 wear.py pants bind.json W && python3 wear.py jacket bind.json W     (Stoff simulieren, je ~1 min)
+  python3 bake.py pants bind.json W && python3 bake.py jacket bind.json W     (Falten und Schatten backen)
+  python3 build_rider.py W          (braucht numpy, scipy, scikit-image, pillow, bpy)
+Alle Teile liegen in der Bindehaltung aus bind.json (Fahrhaltung), nicht in der Ruhepose.
 """
-import json, struct
+import json, struct, sys
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d
 from scipy.sparse import coo_matrix
@@ -43,7 +46,7 @@ def inflate(P, T, amount, it=6):
 
 class Out:
     def __init__(s): s.parts = {}
-    def add(s, name, P, T, uv, UT, W):
+    def add(s, name, P, T, uv, UT, W, extra=None):
         """P: Punkte (lokal, m) · T: Dreiecke · uv/UT: Texturkoordinaten · W: (n,20) Gewichte"""
         N = vnormals(P, T)
         key = np.stack([T.reshape(-1), UT.reshape(-1)], 1)
@@ -51,6 +54,7 @@ class Out:
         w = W[u[:, 0]]; o = np.argsort(-w, axis=1)[:, :4]; ww = np.take_along_axis(w, o, 1); ww /= ww.sum(1, keepdims=True)
         q = np.round(ww * 255).astype(int); q[:, 0] += 255 - q.sum(1)
         s.parts[name] = dict(pos=P[u[:, 0]].astype('<f4'), nor=np.round(N[u[:, 0]] * 127).astype('i1'), uv=uv[u[:, 1]].astype('<f4'), si=o.astype('u1'), sw=q.astype('u1'), idx=inv.reshape(-1).astype('<u2'))
+        for k, a in (extra or {}).items(): s.parts[name][k] = a[u[:, 0]]
         print('  ', name, len(u), 'Punkte', len(T), 'Dreiecke')
 
 def curl_fingers(b):
@@ -78,11 +82,37 @@ def curl_fingers(b):
             h = np.append(P[v], 1); new[v] = sum(w * ((M[names[k]] @ h)[:3] if names[k] in M else P[v]) for k, w in zip(bs, ws)) / ws.sum()
     b.pos = new
 
+def base_body(kind):
+    """Körper mit Gewichten je Knochen: Punkte, Dreiecke, Gewichte (n,20), Gelenke – Ruhepose, Meter"""
+    b = Body(MALE if kind == 'm' else FEMALE); parents = {x['name']: x['parent'] for x in b.meta['bones']}
+    order = [our_bone(x['name'], parents) for x in b.meta['bones']]
+    curl_fingers(b); W = np.zeros((len(b.pos), len(BONES)))
+    for v, (bs, ws) in enumerate(b.W):
+        for k, w in zip(bs, ws): W[v, order[k]] += w
+    W /= np.maximum(W.sum(1, keepdims=True), 1e-9); foot = b.pos[:13380, 1].min(); lift = lambda P: local(P - np.array([0, foot, 0]))
+    F = b.a['faceVerts'].reshape(-1, 4); F = np.concatenate([F[:, [0, 1, 2]], F[:, [0, 2, 3]]]); F = F[(F < 13380).all(1)]
+    return lift(b.pos)[:13380], F, W[:13380], {n: lift(b.joint(HEADS[n] + '____head')[None])[0] for n in BONES}
+
+# ---- Haltung, in der alles gebunden ist: M = 4x4 je Knochen, Ruhepose -> Haltung
+def bind_matrices(bones):
+    M = np.zeros((len(BONES), 4, 4))
+    for i, n in enumerate(BONES):
+        x, y, z, w = bones[n]['q']; R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+        M[i, :3, :3] = R; M[i, :3, 3] = np.array(bones[n]['p']) - R @ np.array(bones[n]['j']); M[i, 3, 3] = 1
+    return M
+def skin(P, W, M):
+    A = np.einsum('vb,bij->vij', W, M); return np.einsum('vij,vj->vi', A[:, :3, :3], P) + A[:, :3, 3]
+def unskin(P, W, M):
+    A = np.linalg.inv(np.einsum('vb,bij->vij', W, M)); return np.einsum('vij,vj->vi', A[:, :3, :3], P) + A[:, :3, 3]
+
 def region(uvs, U, rects):
     c = uvs[U].mean(1); c = np.stack([c[:, 0], 1 - c[:, 1]], 1)           # Bildkoordinaten, y nach unten
     return np.any([(c[:, 0] > x0) & (c[:, 0] < x1) & (c[:, 1] > y0) & (c[:, 1] < y1) for x0, y0, x1, y1 in rects], 0)
 
-def build(mix, female):
+MALE_POSED = None
+def build(mix, female, bind, wear):
+    global MALE_POSED
+    M = bind_matrices(bind)
     b = Body(mix); parents = {x['name']: x['parent'] for x in b.meta['bones']}
     order = [our_bone(x['name'], parents) for x in b.meta['bones']]
     curl_fingers(b)
@@ -102,23 +132,22 @@ def build(mix, female):
         m, a, P, refs, w = b.proxy(name); T, U = tris(a['faceSizes'], a['faceVerts'], a['faceUVs'])
         return lift(P), T, a['uvs'].reshape(-1, 2), U, (W[refs] * w[:, :, None]).sum(1).clip(0)
 
-    # ---- Jacke (Parka mit Taschen) ----
-    P, T, uv, U, w = cloth('proxies/outfit_male_casualsuit05.pack')
-    keep = ~region(uv, U, [(0, .555, .595, 1)])                                    # ohne die Jeans
-    T, U = T[keep], U[keep]
-    waist = joints['thighL'][1]
-    y = P[:, 1]; arm = w[:, [I['farmL'], I['farmR'], I['uarmL'], I['uarmR']]].sum(1)
-    puff = 0.012 + 0.012 * np.clip(arm, 0, 1) + 0.016 * np.clip((waist + 0.16 - y) / 0.2, 0, 1) * (arm < .2)
-    P = inflate(P, T, puff, 4)
-    out.add('jacket', P, T, uv, U, w)
+    # Bindehaltung: alles wird mit M hineingedreht
+    f0 = b.a['faceVerts'].reshape(-1, 4); BF0 = np.concatenate([f0[:, [0, 1, 2]], f0[:, [0, 2, 3]]]); BF0 = BF0[(BF0 < 13380).all(1)]
+    PB = skin(B[:13380], W[:13380], M); NB = vnormals(PB, BF0)
+    pose = lambda P, w: skin(P, w / np.maximum(w.sum(1, keepdims=True), 1e-9), M)
 
-    # ---- Snowpants (weite Latzhose, nur bis zur Taille) ----
-    P, T, uv, U, w = cloth('proxies/outfit_male_worksuit01.pack')
-    keep = region(uv, U, [(.0, .22, .40, 1), (.555, .2, 1, 1)]) & (P[T][:, :, 1].min(1) < waist + 0.10)
-    T, U = T[keep], U[keep]
-    knee = joints['shinL'][1]
-    P = inflate(P, T, 0.010 + 0.016 * np.clip((waist - .1 - P[:, 1]) / .3, 0, 1), 5)
-    out.add('pants', P, T, uv, U, w)
+    # ---- Jacke mit Kapuze, Hose: in wear.py/bake.py am Männerkörper genäht; für den Frauenkörper mit der Hautverschiebung angepasst ----
+    from scipy.spatial import cKDTree
+    for part in ('jacket', 'pants'):
+        d = np.load(wear + '/' + part + '.npz'); V, T, uv, U, w, rest = d['V'].copy(), d['F'], d['uv'], d['UT'], d['W'], d['rest']; uv, U = np.unique(np.round(uv, 6), axis=0, return_inverse=True); U = U.reshape(-1, 3)
+        if female:
+            q, i = cKDTree(MALE_POSED).query(V, k=24); k = 1 / (q + .03) ** 2; k /= k.sum(1, keepdims=True); V = V + ((PB - MALE_POSED)[i] * k[..., None]).sum(1)
+        if part == 'pants': keep = rest[T][:, :, 1].min(1) < joints['thighL'][1] + .02; T, U = T[keep], U[keep]           # unter der Jacke verborgen
+        aux = np.stack([rest[:, 2], rest[:, 1] / 2, d['loose'] * (1 - .8 * d['hood']), (rest[:, 0] < joints['chest'][0]) & (d['hood'] == 0)], 1)
+        out.add(part, V, T, uv, U, w, {'aux': np.round(aux.clip(-1, 1) * 32767).astype('<i2')})
+
+    if not female: MALE_POSED = PB
 
     # ---- Körperteile: Gesicht, Halstuch, Handschuhe ----
     F = b.a['faceVerts'].reshape(-1, 4); FU = b.a['faceUVs'].reshape(-1, 4); buv = b.a['uvs'].reshape(-1, 2)
@@ -129,36 +158,45 @@ def build(mix, female):
     crop = (.63, .17, 1.0, .86)
     fk = region(buv, BU, [crop]) & (headw[BT].mean(1) > .3) & (B[BT][:, :, 1].min(1) < ey[1] + .03)     # Kopfhaut steckt im Helm
     cu = buv.copy(); cu[:, 0] = (cu[:, 0] - crop[0]) / (crop[2] - crop[0]); cu[:, 1] = 1 - ((1 - cu[:, 1]) - crop[1]) / (crop[3] - crop[1])
-    out.add('face', B, BT[fk], cu, BU[fk], W)
+    PA = pose(B, W); out.add('face', PA, BT[fk], cu, BU[fk], W)
     chin = B[:13380][(headw[:13380] > .5) & (np.abs(B[:13380, 2]) < .02) & (B[:13380, 0] > ey[0] - .03)]; chin = chin[:, 1].min()
-    nk = ((neckw[BT] + W[BT][:, :, I['chest']]).mean(1) > .35) & (B[BT][:, :, 1].min(1) > joints['neck'][1] - .05) & (B[BT][:, :, 1].max(1) < HB[1] + .035)
-    NP = smooth(B.copy(), BT[nk], len(B), 10); NP = inflate(NP, BT[nk], 0.016, 8)
-    out.add('gaiter', NP, BT[nk], buv, BU[nk], W)
+    from wear import envelope, cut, nearest, point, direction
+    from bake import low
+    from boots import boot_mesh
+    I_ = lambda *n: [I[k] for k in n]
+    def part(name, V, F, tris, w, col=None):
+        a, f = low(name, V, F, tris); uvb = np.stack([a[:, 2], a[:, 1]], 1) * 4; ww = nearest(a, *w, 6); ww /= ww.sum(1, keepdims=True)
+        out.add(name, a, f, uvb, f, ww, {'col': (nearest(a, V, col, 3).clip(0, 1) * 255).round().astype('u1')} if col is not None else None)
+    W0 = W[:13380]; hn = W0[:, I_('neck', 'head', 'chest', 'clavL', 'clavR')].sum(1) > .5; nb = joints['neck']; who = lambda X: X[:, 1] > -9
+    # Halstuch (nur Hals) und Sturmmaske (bis über die Nase), mit lockeren Querfalten
+    for name, topY, count in (('gaiter', chin - .012, 700), ('mask', ey[1] - .012, 1100)):
+        y = B[:13380, 1]; lowr = np.clip((chin + .01 - y) / .05, 0, 1); off = .0045 + .012 * lowr + lowr * .0045 * np.sin(y * 165 + 3 * np.sin(B[:13380, 2] * 14 + 1))
+        m = hn & (y > nb[1] - .07); lo_, hi_ = PB[m].min(0) - .05, PB[m].max(0) + .05
+        V, F = envelope(PB, NB, off, lo_, hi_, h=.0065, blur=.8)
+        V, F = cut(V, F, [(who, point(M, 'chest', nb + [0, -.035, 0]), direction(M, 'chest', [0, -1, 0])), (who, point(M, 'head', [ey[0], topY, 0]), direction(M, 'head', [-.35 if name == 'mask' else .5, 1, 0]))])
+        part(name, V, F, count, (PB, W0 * np.isin(np.arange(20), I_('neck', 'head', 'chest'))))
+    # Handschuhe: gepolstert, mit Stulpe über dem Handgelenk
     for s in SIDES:
-        hw = W[:, I['hand' + s]]; wr, fa = joints['hand' + s], joints['farm' + s]
-        ax = (fa - wr) / np.linalg.norm(fa - wr); d = (B - wr) @ ax                     # Abstand Richtung Ellbogen
-        gk = ((hw + W[:, I['farm' + s]])[BT].mean(1) > .8) & (d[BT].max(1) < .085)
-        GP = smooth(B.copy(), BT[gk], len(B), 2, .5)
-        GP = inflate(GP, BT[gk], 0.0052 + 0.016 * np.clip((d + .01) / .05, 0, 1), 2)
-        out.add('glove' + s, GP, BT[gk], buv * 6, BU[gk], W)
-
-    # ---- Boots: Schuh mit hohem Schaft, aufgepolstert ----
-    P, T, uv, U, w = cloth('proxies/shoes_shoes01.pack')
-    sole = P[:, 1].min(); h = P[:, 1] - sole
-    P2 = inflate(P, T, 0.011 + 0.026 * np.clip((h - .07) / .08, 0, 1), 5)
-    P2[:, 1] = np.where(h < .03, P[:, 1], P2[:, 1]); 
-    w[:] = 0
-    left = P[:, 2] < 0
-    t = np.clip((h - .10) / .12, 0, 1)
-    for s, m in (('L', left), ('R', ~left)): w[m, I['foot' + s]] = 1 - t[m]; w[m, I['shin' + s]] = t[m]
-    out.add('boots', P2, T, uv, U, w)
+        ids = I_('hand' + s, 'farm' + s); wr, fa = joints['hand' + s], joints['farm' + s]; ax = (fa - wr) / np.linalg.norm(fa - wr); d = (B[:13380] - wr) @ ax
+        m = (W0[:, ids].sum(1) > .6) & (d < .13); off = .0075 + .014 * np.clip((d + .015) / .05, 0, 1); lo_, hi_ = PB[m].min(0) - .04, PB[m].max(0) + .04
+        V, F = envelope(PB, NB, off, lo_, hi_, h=.0055, blur=.75); V, F = cut(V, F, [(who, point(M, 'farm' + s, wr + ax * .085), direction(M, 'farm' + s, ax))])
+        hd = nearest(V, PB, np.concatenate([B[:13380], d[:, None]], 1), 3); dist = hd[:, 3]; col = np.ones((len(V), 3)); col[(dist > .004) & (dist < .016)] = .5; col[dist > .072] = .55
+        inner = (hd[:, 2] - wr[2]) * (1 if s == 'L' else -1) > .004; col[inner & (dist < 0)] = .62
+        part('glove' + s, V, F, 1000, (PB, W0 * np.isin(np.arange(20), ids)), col)
+    # Boots
+    VV, FF, CC, WW = [], [], [], []; n = 0
+    for s in SIDES:
+        V, F, col = boot_mesh(joints, s); a, f = low('boot', V, F, 1500); w = np.zeros((len(a), 20)); w[:, I['foot' + s]] = 1
+        t = np.clip((a[:, 1] - .20) / .16, 0, .45); w[:, I['foot' + s]] = 1 - t; w[:, I['shin' + s]] = t
+        VV.append(a); FF.append(f + n); CC.append(nearest(a, V, col, 2)); WW.append(w); n += len(a)
+    VV, FF, CC, WW = map(np.concatenate, (VV, FF, CC, WW)); out.add('boots', pose(VV, WW), FF, VV[:, [2, 1]] * 4, FF, WW, {'col': (CC.clip(0, 1) * 255).round().astype('u1')})
 
     # ---- Helm, Brille, Band: glatte Flächen, an den echten Kopf angepasst ----
     hv = B[:13380][headw[:13380] > .6]
     top = hv[:, 1].max(); C = np.array([hv[:, 0].mean() * .5 + (hv[:, 0].max() + hv[:, 0].min()) * .25, ey[1] + .045, 0])
     scalp = hv[(hv[:, 1] > ey[1] + .02)]
     ears = hv[np.abs(hv[:, 2]) > np.abs(hv[:, 2]).max() - .012]
-    HW = lambda n: np.eye(len(BONES))[[I['head']] * n]
+    HW = lambda n: np.eye(len(BONES))[[I['head']] * n]; add0 = out.add; out.add = lambda name, P, *a: add0(name, pose(P, a[3]), *a)       # ab hier: Ruhepose -> Bindehaltung
     def grid(nu, nv, fn, wrap=False):
         P = np.array([fn(i / (nu - 1), j / (nv - 1)) for j in range(nv) for i in range(nu)]); uv = np.array([(i / (nu - 1), j / (nv - 1)) for j in range(nv) for i in range(nu)])
         T = np.array([t for j in range(nv - 1) for i in range(nu - 1) for t in ((j * nu + i, j * nu + i + 1, (j + 1) * nu + i), (j * nu + i + 1, (j + 1) * nu + i + 1, (j + 1) * nu + i))])
@@ -171,9 +209,9 @@ def build(mix, female):
         return np.radians(-34 * (1 - front) + 9 * front + (10 if f < -.6 else 0) * np.clip((-f - .6) / .4, 0, 1))
     def helmet(u, v):
         az = u * 2 * np.pi + np.pi; n = .86
-        if v <= n: el = np.pi / 2 + (edge(az) - np.pi / 2) * (v / n) ** .85; return shell(az, el, .024)
+        if v <= n: el = np.pi / 2 + (edge(az) - np.pi / 2) * (v / n) ** .85; return shell(az, el, .030)
         q = (v - n) / (1 - n); e = edge(az); a = q * np.pi                   # Kante nach innen umschlagen
-        return shell(az, e - np.radians(3.2) * np.sin(a), .024 - .017 * (1 - np.cos(a)) / 2 - .004 * q)
+        return shell(az, e - np.radians(3.2) * np.sin(a), .030 - .021 * (1 - np.cos(a)) / 2 - .004 * q)
     P, uv2, T = grid(97, 44, helmet)
     # Naht am Hinterkopf verschweißen
     for j in range(44): P[j * 97 + 96] = P[j * 97]
@@ -224,32 +262,22 @@ def build(mix, female):
     return out.parts, joints, {'height': float(H), 'eye': ey.tolist(), 'headC': C.tolist()}
 
 if __name__ == '__main__':
-    head = {'bones': BONES, 'models': {}}; blob = b''
+    wear = sys.argv[1]; bind = json.load(open('bind.json')); head = {'bones': BONES, 'models': {}}; blob = b''
     for name, mix in (('m', MALE), ('f', FEMALE)):
-        print(name); parts, joints, info = build(mix, name == 'f')
+        print(name); parts, joints, info = build(mix, name == 'f', bind[name], wear)
         mp = {}
         for pn, d in parts.items():
             mp[pn] = {}
             for k, a in d.items():
                 blob += b'\0' * (-len(blob) % 4); mp[pn][k] = [len(blob), int(a.size)]; blob += a.tobytes()
-        head['models'][name] = {'parts': mp, 'joints': {k: np.round(v, 5).tolist() for k, v in joints.items()}, 'info': info}
+        head['models'][name] = {'parts': mp, 'joints': {k: np.round(v, 5).tolist() for k, v in joints.items()}, 'bind': {k: np.round(v['p'] + v['q'], 6).tolist() for k, v in bind[name].items()}, 'info': info}
     j = json.dumps(head, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4)
     open(OUT + 'rider.bin', 'wb').write(struct.pack('<I', len(j)) + j + blob)
     print('rider.bin', len(blob) // 1024, 'KB')
 
     tex = lambda f, m='RGB': Image.open(A + 'textures/' + f).convert(m)
     def save(im, name, size, q=84): im.resize((size, size), Image.LANCZOS).save(OUT + name, quality=q, method=6)
-    # Jacke: R = Stoffhelligkeit, G = Maske Innenfutter/Hoodie (Streifen entfernt)
-    d = np.asarray(tex('outfit_male_casualsuit05_dye.jpg', 'L').resize((1024, 1024))).astype(float); c = np.asarray(tex('outfit_male_casualsuit05.jpg').resize((1024, 1024))).astype(float)
-    red = gaussian_filter(((c[:, :, 0] - c[:, :, 1]) > 22).astype(float), 9) > .12
-    red[int(1024 * .555):, :int(1024 * .595)] = False
-    lum = np.where(red, 205, d)
-    save(Image.fromarray(np.stack([lum, gaussian_filter(red * 255., 1.2), lum * 0], 2).clip(0, 255).astype('u1')), 'jacket.webp', 1024)
-    save(tex('outfit_male_casualsuit05_normal.jpg'), 'jacket_n.webp', 1024, 88)
-    d = np.asarray(tex('outfit_male_worksuit01_dye.jpg', 'L').resize((1024, 1024))); save(Image.fromarray(np.stack([d, d * 0, d * 0], 2)), 'pants.webp', 1024)
-    save(tex('outfit_male_worksuit01_normal.jpg'), 'pants_n.webp', 1024, 88)
-    d = np.asarray(tex('outfit_shoes01.jpg', 'L')).astype(float); save(Image.fromarray(np.stack([np.clip(d * 1.0 + 40, 0, 255)] * 3, 2).astype('u1')), 'boots.webp', 512)
-    save(tex('outfit_shoes01_normal.jpg'), 'boots_n.webp', 512)
+    for n in ('jacket', 'pants'): Image.open(wear + '/' + n + '.png').save(OUT + n + '.webp', quality=88, method=6); Image.open(wear + '/' + n + '_n.png').save(OUT + n + '_n.webp', quality=88, method=6)
     for f, n in (('skin_young_caucasian_male.jpg', 'face_m'), ('skin_young_caucasian_female.jpg', 'face_f')):
         im = tex(f); w, h = im.size; im.crop((int(w * .63), int(h * .17), w, int(h * .86))).resize((512, 1024), Image.LANCZOS).save(OUT + n + '.webp', quality=86, method=6)
     save(tex('hair_long01.png', 'RGBA'), 'hair.webp', 1024, 80)
