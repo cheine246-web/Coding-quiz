@@ -25,7 +25,7 @@ Gemacht für Handys im Querformat; hochkant erscheint ein Hinweis zum Drehen.
 | `js/main.js` | Ablauf, Bedienung, HUD, Highscores |
 | `js/audio.js` | Musik und Geräusche |
 | `js/net.js` | Mehrspieler: Raum, Senden und Glätten der Positionen |
-| `models/` | Fahrer (`tools/build_rider.py`), Felsen und Schnee (`tools/world/rocks_snow.py`) |
+| `models/` | Fahrer (`tools/wear.py` simuliert Jacke und Hose als Stoff, `tools/bake.py` backt Falten, `tools/build_rider.py` setzt zusammen), Felsen und Schnee (`tools/world/rocks_snow.py`) |
 | `world/` | Panorama, Bäume und Zuschauer, vorgerendert mit Blender Cycles (`tools/world/`) |
 | `audio/` | Musik und Geräusche (`tools/sounds.py`) |
 

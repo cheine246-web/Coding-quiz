@@ -124,7 +124,7 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
     },
     shake(v) { shake = Math.max(shake, v); flash = Math.max(flash, v > 0.9 ? 0.07 : 0); },
     snap(R) {
-      cam.set(R.x * 0.88, R.y + 2.0, -R.s + 4.6 * dist);
+      cam.set(R.x * 0.88, R.y + 1.85, -R.s + 4.15 * dist);
       look.set(R.x, R.y + 0.45, -R.s - 5);
     },
     // cine: false | 'finish' | 'menu'; focus: 0..1 Hintergrund unscharf
@@ -171,17 +171,18 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
         const shot = cine === 'menu' ? Math.floor(cineT / 6) % 3 : 0;
         const a = cineT * 0.22;
         if (cine === 'finish') tmp.set(R.x + Math.sin(a * 1.6) * 5, R.y + 1.9, -R.s + Math.cos(a * 1.6) * 5);
-        // Menü: immer mit Blick auf die Berge, Fahrer rechts neben dem Text
-        else if (shot === 0) tmp.set(R.x - 0.5, R.y + 1.05, -R.s + 3.7);
-        else if (shot === 1) tmp.set(R.x + 1.7, R.y + 0.8, -R.s + 3.4);
-        else tmp.set(R.x - 1.2, R.y + 1.7, -R.s + 5.2);
+        // Menü: Fahrer schräg von vorn, rechts neben dem Text
+        else if (shot === 0) tmp.set(R.x + 2.7, R.y + 0.75, -R.s + 1.5);
+        else if (shot === 1) tmp.set(R.x + 2.4, R.y + 1.15, -R.s + 2.5);
+        else tmp.set(R.x + 3.5, R.y + 1.5, -R.s + 1.0);
         cam.lerp(tmp, Math.min(1, dt * (cine === 'menu' ? 9 : 2.6)));
         const side = cine === 'menu' && W > H ? 0.42 * Math.hypot(cam.x - R.x, cam.z + R.s) : 0;
-        look.lerp(tmp.set(R.x - side, R.y + (cine === 'menu' ? 1.15 : 0.9), -R.s), Math.min(1, dt * 7));
+        const dx = R.x - cam.x, dz = -R.s - cam.z, dl = Math.hypot(dx, dz) || 1;       // seitlich versetzt, quer zur Blickrichtung
+        look.lerp(tmp.set(R.x + dz / dl * side, R.y + (cine === 'menu' ? 0.98 : 0.9), -R.s - dx / dl * side), Math.min(1, dt * 7));
       } else {
-        const back = (4.5 + Math.min(air, 6) * 0.3) * dist;
+        const back = (4.05 + Math.min(air, 6) * 0.3) * dist;
         const cz = -R.s + back;
-        const cy = Math.max(g + 1.95 + air * 0.76, groundHeight(R.x * 0.88, R.s - back) + 1.5);
+        const cy = Math.max(g + 1.82 + air * 0.76, groundHeight(R.x * 0.88, R.s - back) + 1.5);
         cam.x = lerp(cam.x, R.x * 0.9, Math.min(1, dt * 5));
         cam.y = lerp(cam.y, cy, Math.min(1, dt * 9));
         cam.z = lerp(cam.z, cz, Math.min(1, dt * 16));

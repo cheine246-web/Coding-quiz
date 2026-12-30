@@ -1,5 +1,6 @@
-// Snowboarder: echtes Menschenmodell (MakeHuman, CC0) mit Skelett, Jacke, Snowpants,
-// Boots, Handschuhen, Helm und Brille. Gebaut von tools/build_rider.py -> models/rider.bin
+// Snowboarder: echtes Menschenmodell (MakeHuman, CC0) mit Skelett. Jacke, Kapuze und Hose sind
+// in Fahrhaltung als Stoff simuliert (tools/wear.py), Falten und Schatten gebacken (tools/bake.py).
+// Zusammengesetzt von tools/build_rider.py -> models/rider.bin
 // Lokal: Board liegt längs z (vorn = -z), der Körper schaut nach +x (Regular-Stance).
 import { flood } from './light.js';
 import * as THREE from '../../vendor/three.min.js';
@@ -20,7 +21,7 @@ let DATA = null;
 export async function loadRider(base = '') {
   const url = (f) => new URL(base + '../../models/' + f, import.meta.url).href;
   const loader = new THREE.TextureLoader();
-  const names = ['jacket', 'jacket_n', 'pants', 'pants_n', 'boots', 'boots_n', 'face_m', 'face_f', 'hair'];
+  const names = ['jacket', 'jacket_n', 'pants', 'pants_n', 'face_m', 'face_f', 'hair'];
   const [buf, ...tex] = await Promise.all([
     fetch(url('rider.bin')).then((r) => { if (!r.ok) throw new Error('rider.bin ' + r.status); return r.arrayBuffer(); }),
     ...names.map((n) => loader.loadAsync(url(n + '.webp'))),
@@ -45,12 +46,16 @@ export async function loadRider(base = '') {
       g.setAttribute('uv', new THREE.BufferAttribute(arr('uv', Float32Array), 2));
       g.setAttribute('skinIndex', new THREE.BufferAttribute(arr('si', Uint8Array), 4));
       g.setAttribute('skinWeight', new THREE.BufferAttribute(arr('sw', Uint8Array), 4, true));
+      if (d.aux) g.setAttribute('aux', new THREE.BufferAttribute(arr('aux', Int16Array), 4, true));
+      if (d.col) g.setAttribute('color', new THREE.BufferAttribute(arr('col', Uint8Array), 3, true));
       g.setIndex(new THREE.BufferAttribute(arr('idx', Uint16Array), 1));
       geo[part] = g;
     }
     const J = {};
     for (const [k, v] of Object.entries(m.joints)) J[k] = V(...v);
-    models[name] = { geo, J, info: m.info };
+    // Bindehaltung: Umkehrung der Knochenlage, in der das Modell genäht wurde
+    const inv = head.bones.map((n) => new THREE.Matrix4().compose(V(...m.bind[n]), new THREE.Quaternion(...m.bind[n].slice(3)), V(1, 1, 1)).invert());
+    models[name] = { geo, J, inv, info: m.info };
   }
   DATA = { bones: head.bones, models, tex: T };
 }
@@ -59,41 +64,62 @@ export async function loadRider(base = '') {
 // Posen. Längen in Metern, Winkel in Grad.
 // pel/ch = Becken und Brust [Drehung zur Boardspitze, Vorbeugen, Seitneigung]
 // look = Blick [Drehung, Senken], hF/hB = Handgelenk vorn/hinten relativ zum Hüftpunkt
+// bx/by = Board zum Körper gezogen, roll = Board gekippt (Kante), nose = Boardspitze hoch
 // ---------------------------------------------------------------------
+const P0 = { bx: 0, by: 0, roll: 0, nose: 0 };
 const POSE = {
+  // Am Start: aufrecht, Arme hängen locker
+  idle:   { ...P0, hip: [-0.07, 0.86, 0.02], pel: [16, 8, 1], ch: [30, 7, 1], look: [62, 4], hF: [0.20, -0.02, -0.34], hB: [0.13, -0.04, 0.33] },
   // Fahren: locker in den Knien, vordere Hand zeigt den Weg, hintere tief neben der Hüfte
-  ride:   { hip: [-0.11, 0.80, 0.02], pel: [20, 14, 0], ch: [42, 20, -2], look: [78, 7], hF: [0.26, 0.10, -0.46], hB: [0.16, -0.02, 0.36], bx: 0, by: 0, roll: 0 },
-  tuck:   { hip: [-0.17, 0.60, 0.00], pel: [30, 44, 0], ch: [60, 58, -2], look: [82, -2], hF: [0.34, 0.06, -0.34], hB: [-0.10, 0.02, 0.36], bx: 0, by: 0, roll: 0 },
-  // Zehenkante (Kurve nach rechts): Knie und Hüfte nach vorn über die Zehen
-  toe:    { hip: [0.05, 0.70, 0.02], pel: [24, 10, 0], ch: [48, 14, -4], look: [84, 6], hF: [0.22, 0.02, -0.56], hB: [-0.04, 0.20, 0.50], bx: 0, by: 0, roll: 0 },
-  // Fersenkante (Kurve nach links): wie auf einem Stuhl sitzen, Arme zum Ausgleich vor
-  heel:   { hip: [-0.29, 0.66, 0.02], pel: [22, 34, 0], ch: [50, 32, -3], look: [86, 6], hF: [0.46, 0.20, -0.40], hB: [0.40, 0.14, 0.28], bx: 0, by: 0, roll: 0 },
-  brake:  { hip: [-0.36, 0.62, 0.00], pel: [4, 38, 0], ch: [6, 30, 0], look: [10, 8], hF: [0.44, 0.26, -0.48], hB: [0.44, 0.26, 0.48], bx: 0, by: 0, roll: 0 },
-  // Anlauf zum Sprung: tief laden, Arme zurück
-  load:   { hip: [-0.21, 0.53, 0.05], pel: [18, 46, 0], ch: [34, 52, 4], look: [74, 4], hF: [0.16, -0.06, -0.36], hB: [-0.24, 0.06, 0.44], bx: 0, by: 0, roll: 0 },
-  // Absprung: Beine strecken, Arme hochreißen
-  pop:    { hip: [-0.03, 0.93, -0.05], pel: [18, 4, -6], ch: [36, 2, -8], look: [74, 4], hF: [0.18, 0.72, -0.44], hB: [0.02, 0.56, 0.52], bx: 0, by: 0, roll: 0 },
-  air:    { hip: [-0.10, 0.80, 0], pel: [16, 26, 0], ch: [34, 26, 0], look: [72, 22], hF: [0.18, 0.30, -0.60], hB: [0.04, 0.26, 0.58], bx: 0, by: 0.20, roll: 0 },
-  spin:   { hip: [-0.10, 0.78, 0], pel: [18, 28, 0], ch: [30, 26, 0], look: [60, 14], hF: [0.30, 0.18, -0.18], hB: [0.28, 0.14, 0.18], bx: 0, by: 0.22, roll: 0 },
-  flip:   { hip: [-0.10, 0.74, 0], pel: [14, 52, 0], ch: [22, 62, 0], look: [48, 30], hF: [0.30, 0.02, -0.40], hB: [0.28, 0.00, 0.38], bx: 0, by: 0.34, roll: 0 },
+  ride:   { ...P0, hip: [-0.11, 0.79, 0.03], pel: [18, 18, 0], ch: [40, 22, -2], look: [80, 6], hF: [0.24, 0.05, -0.50], hB: [0.20, 0.00, 0.40] },
+  tuck:   { ...P0, hip: [-0.18, 0.60, 0.00], pel: [28, 46, 0], ch: [54, 60, -2], look: [84, -4], hF: [0.36, 0.02, -0.30], hB: [-0.08, 0.06, 0.38] },
+  // Zehenkante: Knie und Hüfte schieben über die Zehen, Brust bleibt offen, vordere Hand Richtung Schnee
+  toe:    { ...P0, hip: [0.02, 0.76, 0.01], pel: [28, 12, 0], ch: [58, 26, -5], look: [96, 5], hF: [0.32, 0.02, -0.46], hB: [-0.12, 0.30, 0.50] },
+  // Fersenkante: tief in die Hocke setzen, Arme zum Ausgleich vor den Körper
+  heel:   { ...P0, hip: [-0.26, 0.66, 0.02], pel: [12, 32, 0], ch: [30, 38, 2], look: [74, 4], hF: [0.44, 0.02, -0.50], hB: [0.42, 0.02, 0.34] },
+  brake:  { ...P0, hip: [-0.34, 0.63, 0.00], pel: [4, 36, 0], ch: [8, 34, 0], look: [12, 8], hF: [0.44, 0.24, -0.50], hB: [0.46, 0.18, 0.46] },
+  // Anlauf zum Sprung: tief laden, Gewicht nach hinten, Arme zurück
+  load:   { ...P0, hip: [-0.22, 0.54, 0.09], pel: [16, 46, 2], ch: [34, 50, 6], look: [78, 2], hF: [0.10, -0.08, -0.34], hB: [-0.26, 0.04, 0.42] },
+  // Ollie Teil 1: vorderes Bein zieht die Spitze hoch, hinteres drückt ab, Arme reißen hoch
+  pop:    { ...P0, hip: [-0.05, 0.96, -0.02], pel: [16, 4, -4], ch: [32, 0, -6], look: [74, 2], hF: [0.26, 0.50, -0.56], hB: [0.04, 0.42, 0.58], by: 0.06, nose: 0.30 },
+  // Ollie Teil 2: Knie kommen hoch, Board wird waagerecht
+  air:    { ...P0, hip: [-0.13, 0.76, 0.01], pel: [14, 30, 0], ch: [32, 30, 0], look: [74, 20], hF: [0.22, 0.26, -0.60], hB: [0.10, 0.34, 0.54], by: 0.25, nose: 0.05 },
+  airB:   { ...P0, hip: [-0.10, 0.80, 0.03], pel: [20, 22, 4], ch: [46, 24, 6], look: [78, 18], hF: [0.30, 0.10, -0.50], hB: [-0.06, 0.52, 0.50], by: 0.24, nose: -0.10 },
+  // Drehung: vordere Schulter öffnet, hintere Hand kommt vor die Brust (oder umgekehrt)
+  spinL:  { ...P0, hip: [-0.12, 0.76, 0], pel: [16, 28, 0], ch: [28, 26, -4], look: [62, 12], hF: [-0.12, 0.34, -0.46], hB: [0.34, 0.24, 0.06], by: 0.27, nose: 0.02 },
+  spinR:  { ...P0, hip: [-0.12, 0.76, 0], pel: [14, 28, 0], ch: [20, 26, 4], look: [48, 12], hF: [0.36, 0.24, -0.08], hB: [-0.16, 0.36, 0.46], by: 0.27, nose: -0.02 },
+  // Salto: Ansatz (strecken, Blick nach oben) - eng hocken - öffnen und Landung suchen
+  setB:   { ...P0, hip: [0.00, 0.94, -0.02], pel: [14, -10, 0], ch: [24, -18, 0], look: [44, -34], hF: [0.20, 0.78, -0.48], hB: [0.10, 0.76, 0.50], by: 0.08, nose: 0.20 },
+  setF:   { ...P0, hip: [-0.12, 0.86, 0.02], pel: [14, 34, 0], ch: [24, 46, 0], look: [44, 40], hF: [0.46, 0.34, -0.32], hB: [0.40, 0.30, 0.34], by: 0.10, nose: -0.16 },
+  flip:   { ...P0, hip: [-0.14, 0.76, 0], pel: [12, 50, 0], ch: [18, 58, 0], look: [40, 26], hF: [0.34, -0.10, -0.36], hB: [0.32, -0.12, 0.34], by: 0.40 },
+  open:   { ...P0, hip: [-0.09, 0.84, 0], pel: [16, 18, 0], ch: [30, 16, 0], look: [66, 12], hF: [0.20, 0.38, -0.58], hB: [0.12, 0.36, 0.56], by: 0.14 },
   // Landung vorbereiten: Beine lang, Blick auf den Aufsprung
-  reach:  { hip: [-0.07, 0.88, 0], pel: [18, 14, 0], ch: [38, 14, 0], look: [78, 30], hF: [0.20, 0.34, -0.56], hB: [0.08, 0.30, 0.54], bx: 0, by: 0.02, roll: 0 },
-  indy:   { hip: [-0.16, 0.74, 0], pel: [12, 48, 0], ch: [20, 74, 10], look: [58, 26], hF: [-0.04, 0.66, -0.52], hB: [0.30, -0.28, 0.02], bx: 0, by: 0.30, roll: 0.12 },
-  melon:  { hip: [0.02, 0.74, 0], pel: [28, 30, 0], ch: [44, 52, -22], look: [74, 22], hF: [-0.13, -0.26, -0.10], hB: [0.10, 0.56, 0.54], bx: -0.02, by: 0.32, roll: -0.18 },
-  tail:   { hip: [-0.10, 0.76, 0.08], pel: [8, 36, 14], ch: [14, 50, 34], look: [60, 20], hF: [0.06, 0.66, -0.54], hB: [0.08, -0.24, 0.66], bx: 0, by: 0.30, roll: 0 },
-  method: { hip: [0.14, 0.86, 0], pel: [22, -8, 0], ch: [46, -6, -24], look: [74, 6], hF: [-0.36, -0.10, -0.16], hB: [-0.06, 0.86, 0.44], bx: -0.34, by: 0.50, roll: -0.95 },
-  rail:   { hip: [-0.10, 0.74, 0], pel: [10, 26, 0], ch: [20, 26, 0], look: [72, 16], hF: [0.18, 0.30, -0.64], hB: [0.06, 0.28, 0.62], bx: 0, by: 0, roll: 0 },
-  slam:   { hip: [-0.10, 0.72, 0.05], pel: [10, 20, 14], ch: [20, 16, 20], look: [40, 20], hF: [0.30, 0.55, -0.42], hB: [0.18, 0.62, 0.40], bx: 0, by: 0.10, roll: 0.1 },
+  reach:  { ...P0, hip: [-0.08, 0.89, 0], pel: [18, 14, 0], ch: [38, 14, 0], look: [78, 28], hF: [0.24, 0.30, -0.56], hB: [0.14, 0.26, 0.54], by: 0.02 },
+  indy:   { ...P0, hip: [-0.16, 0.74, 0], pel: [12, 48, 0], ch: [20, 74, 10], look: [58, 26], hF: [-0.04, 0.66, -0.52], hB: [0.30, -0.28, 0.02], by: 0.30, roll: 0.12 },
+  melon:  { ...P0, hip: [0.02, 0.74, 0], pel: [28, 30, 0], ch: [44, 52, -22], look: [74, 22], hF: [-0.13, -0.26, -0.10], hB: [0.10, 0.56, 0.54], bx: -0.02, by: 0.32, roll: -0.18 },
+  tail:   { ...P0, hip: [-0.10, 0.76, 0.08], pel: [8, 36, 14], ch: [14, 50, 34], look: [60, 20], hF: [0.06, 0.66, -0.54], hB: [0.08, -0.24, 0.66], by: 0.30, nose: -0.10 },
+  method: { ...P0, hip: [0.14, 0.86, 0], pel: [22, -8, 0], ch: [46, -6, -24], look: [74, 6], hF: [-0.36, -0.10, -0.16], hB: [-0.06, 0.86, 0.44], bx: -0.34, by: 0.50, roll: -0.95 },
+  rail:   { ...P0, hip: [-0.12, 0.74, 0], pel: [10, 26, 0], ch: [22, 26, 0], look: [76, 14], hF: [0.20, 0.30, -0.62], hB: [0.10, 0.34, 0.60] },
+  // Sturz: abfangen - überschlagen - ausrutschen - aufrappeln
+  slam:   { ...P0, hip: [-0.02, 0.66, -0.10], pel: [22, 34, -6], ch: [40, 44, -10], look: [60, 10], hF: [0.40, 0.18, -0.46], hB: [0.44, 0.24, 0.26], by: 0.06 },
+  tumble: { ...P0, hip: [-0.12, 0.72, 0.02], pel: [10, 40, 10], ch: [16, 52, 14], look: [28, 34], hF: [0.34, 0.36, -0.34], hB: [0.22, 0.52, 0.42], by: 0.26, roll: 0.15 },
+  sprawl: { ...P0, hip: [-0.08, 0.80, 0.04], pel: [8, 10, 8], ch: [14, 12, 12], look: [30, 22], hF: [0.10, 0.40, -0.62], hB: [-0.02, 0.34, 0.64], by: 0.14, roll: 0.10 },
+  rise:   { ...P0, hip: [-0.30, 0.50, 0.04], pel: [10, 44, 0], ch: [22, 52, 0], look: [56, -4], hF: [0.40, 0.04, -0.36], hB: [0.10, -0.16, 0.40] },
 };
-const POSE_KEYS = ['hip', 'pel', 'ch', 'look', 'hF', 'hB'];
+const POSE_KEYS = ['hip', 'pel', 'ch', 'look', 'hF', 'hB'], POSE_NUMS = Object.keys(P0);
+// Greifpunkt an der Boardkante [quer, längs] und welche Hand (0 = vorn)
+const GRIP = { indy: [0.145, 0.03, 1], melon: [-0.145, -0.07, 0], tail: [0.02, 0.77, 1], method: [-0.145, -0.12, 0] };
+// Federn: Kopf und Becken führen, Brust folgt, Arme schwingen nach [Kraft, Dämpfung]
+const SPRING = { hip: [170, 23], pel: [150, 22], ch: [115, 17.5], look: [150, 21], hF: [82, 11.5], hB: [70, 10.5] };
 // weicher Übergang zwischen zwei Posen
 const blend = (a, b, t) => {
   if (t <= 0) return a; if (t >= 1) return b;
-  const o = { bx: lerp(a.bx, b.bx, t), by: lerp(a.by, b.by, t), roll: lerp(a.roll, b.roll, t) };
+  const o = {};
+  for (const k of POSE_NUMS) o[k] = lerp(a[k], b[k], t);
   for (const k of POSE_KEYS) o[k] = a[k].map((v, i) => lerp(v, b[k][i], t));
   return o;
 };
-const clonePose = (p) => { const q = { bx: p.bx, by: p.by, roll: p.roll }; for (const k of POSE_KEYS) q[k] = p[k].slice(); return q; };
+const clonePose = (p) => { const q = {}; for (const k of POSE_NUMS) q[k] = p[k]; for (const k of POSE_KEYS) q[k] = p[k].slice(); return q; };
 
 // ---------------------------------------------------------------------
 // Mathe-Helfer
@@ -178,49 +204,50 @@ function finish(m, ghost, colors, list, keyLight) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uKey;')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= uKey; reflectedLight.directSpecular *= uKey;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      { float f = pow(clamp(1.0 - abs(dot(normalize(vViewPosition), normal)), 0.0, 1.0), 3.5);
-        totalEmissiveRadiance += (vec3(0.95, 0.78, 0.58) * 0.32 + diffuseColor.rgb * 0.5) * f + diffuseColor.rgb * 0.07 * uKey; }`);
+      { float f = pow(clamp(1.0 - abs(dot(normalize(vViewPosition), normalize(vNormal))), 0.0, 1.0), 3.5);
+        totalEmissiveRadiance += (vec3(0.95, 0.80, 0.64) * 0.20 + diffuseColor.rgb * 0.5) * f + diffuseColor.rgb * 0.07 * uKey; }`);
   };
   m.customProgramCacheKey = () => key + 'edge' + (m.map ? 1 : 0);
   list.push(m);
   return m;
 }
-// Stoff mit frei wählbaren Farben: Falten und Nähte kommen aus der Textur
-function clothMaterial(T, TN, opts) {
-  const m = new THREE.MeshStandardMaterial({ map: T, normalMap: TN, normalScale: new THREE.Vector2(opts.bump, opts.bump), roughness: opts.rough, metalness: 0, envMapIntensity: 0.8, side: THREE.DoubleSide });
-  const u = { cA: { value: new THREE.Color(opts.a) }, cB: { value: new THREE.Color(opts.b) }, cC: { value: new THREE.Color(opts.c) }, cIn: { value: new THREE.Color(opts.inner) },
-    uFab: { value: fabricNormal() }, uPrint: { value: opts.print || null }, uBox: { value: opts.box || new THREE.Vector4() }, uGain: { value: opts.gain } };
+// Stoff mit frei wählbaren Farben. Textur: R = Schatten, Falten, Nähte · G = zweite Farbe · B = Zierfarbe
+// aux: Lage in der Ruhepose (quer, Höhe/2), Lockerheit des Stoffs, Rücken ja/nein
+function clothMaterial(T, TN, opts, wind) {
+  const m = new THREE.MeshStandardMaterial({ map: T, normalMap: TN, normalScale: new THREE.Vector2(opts.bump, opts.bump), roughness: opts.rough, metalness: 0, envMapIntensity: 0.85, side: THREE.DoubleSide });
+  const u = { cA: { value: new THREE.Color(opts.a) }, cB: { value: new THREE.Color(opts.b) }, cC: { value: new THREE.Color(opts.c) },
+    uFab: { value: fabricNormal() }, uPrint: { value: opts.print || null }, uBox: { value: opts.box || new THREE.Vector4() }, uWind: wind };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest, vRestN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vRestN = normal;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aux; varying vec4 vAux; uniform vec4 uWind;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vAux = vec4(aux.x, aux.y * 2.0, aux.z, aux.w);
+        { // Flattern im Fahrtwind und Nachschwingen lockerer Stellen
+          float ph = position.y * 21.0 + position.z * 13.0;
+          float fl = sin(ph - uWind.x * 31.0) * 0.6 + sin(ph * 1.7 + position.x * 17.0 - uWind.x * 47.0) * 0.4;
+          transformed += normal * aux.z * (fl * uWind.y * 0.011) + vec3(0.0, aux.z * uWind.z, 0.0);
+        }`);
+    // Der Jackenschoß liegt immer über den Oberschenkeln, auch wenn sich die Stoffe in tiefer Hocke durchdringen
+    if (opts.hip) sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        { float over = 0.075 * smoothstep(${(opts.hip + 0.16).toFixed(3)}, ${opts.hip.toFixed(3)}, vAux.y) * step(abs(aux.x), 0.27);
+          vec4 pz = projectionMatrix * (mvPosition + vec4(0.0, 0.0, over, 0.0)); gl_Position.z = pz.z / pz.w * gl_Position.w; }`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRest, vRestN; uniform vec3 cA, cB, cC, cIn; uniform sampler2D uFab, uPrint; uniform vec4 uBox; uniform float uGain;')
+      .replace('#include <common>', '#include <common>\nvarying vec4 vAux; uniform vec3 cA, cB, cC; uniform sampler2D uFab, uPrint; uniform vec4 uBox;')
       .replace('#include <map_fragment>', `
         vec3 tx0 = texture2D(map, vMapUv).rgb;
-        float lum = pow(clamp(tx0.r * uGain, 0.0, 1.25), 1.7);
-        ${opts.zones}
-        vec3 cloth = mix(zone, cIn, tx0.g);
-        diffuseColor.rgb = cloth * lum;`)
+        vec3 cloth = mix(mix(cA, cB, smoothstep(0.35, 0.65, tx0.g)), cC, smoothstep(0.35, 0.65, tx0.b));
+        ${opts.zones || ''}
+        if (!gl_FrontFacing) cloth *= 0.35;
+        diffuseColor.rgb = cloth * pow(tx0.r * 1.14, 1.55);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        { vec3 fb = texture2D(uFab, vRest.zy * 9.0 + vRest.x * 5.0).xyz * 2.0 - 1.0; normal = normalize(normal + vec3(fb.xy, 0.0) * 0.16); }`);
+        { vec3 fb = texture2D(uFab, vMapUv * 26.0).xyz * 2.0 - 1.0; normal = normalize(normal + vec3(fb.xy, 0.0) * 0.12); }`);
   };
-  m.customProgramCacheKey = () => 'cloth' + opts.key;
+  m.customProgramCacheKey = () => 'cloth' + opts.key + (opts.hip || 0).toFixed(3);
   return m;
 }
-const JACKET_ZONES = `
-  float az = abs(vRest.z), line = vRest.y - (uBox.y + az * 0.34);
-  float w = fwidth(line) + 0.0006;
-  vec3 zone = mix(cA, cB, smoothstep(-w, w, line));
-  zone = mix(zone, cC, smoothstep(0.013 + w, 0.013 - w, abs(line + 0.016)));
-  // Rückendruck
-  vec2 pu = vec2((vRest.z - 0.0) / uBox.z * -1.0 + 0.5, (vRest.y - uBox.x) / uBox.w + 0.5);
-  if (vRestN.x < -0.35 && pu.x > 0.0 && pu.x < 1.0 && pu.y > 0.0 && pu.y < 1.0 && az < 0.2) { vec4 pr = texture2D(uPrint, vec2(1.0 - pu.x, pu.y)); zone = mix(zone, pr.rgb, pr.a * 0.95); }`;
-const PANTS_ZONES = `
-  vec3 zone = cA;
-  float kn = vRest.y - (uBox.x + abs(vRest.x + 0.02) * 0.5);
-  float w = fwidth(kn) + 0.0006;
-  zone = mix(cB, zone, smoothstep(-w, w, kn));
-  zone = mix(zone, cC, smoothstep(0.007 + w, 0.007 - w, abs(kn)));`;
+const JACKET_PRINT = `
+  { vec2 pu = vec2(vAux.x / uBox.z + 0.5, (vAux.y - uBox.x) / uBox.w + 0.5);
+    if (vAux.w > 0.5 && pu.x > 0.0 && pu.x < 1.0 && pu.y > 0.0 && pu.y < 1.0) { vec4 pr = texture2D(uPrint, pu); cloth = mix(cloth, pr.rgb, pr.a * 0.95); } }`;
 
 // ---------------------------------------------------------------------
 export class RiderModel {
@@ -241,35 +268,37 @@ export class RiderModel {
     const fin = (m) => finish(m, ghost, colors, this.materials, this.key);
     const mk = (color, o = {}) => fin(new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.6, metalness: 0, envMapIntensity: 0.9 }, o)));
     const fab = { normalMap: fabricNormal(), normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.85 };
-    const chestY = J.chest.y, kneeY = J.shinL.y;
+    this.wind = { value: new THREE.Vector4() };      // Zeit, Fahrtwind, Nachschwingen
+    const vc = { vertexColors: true };
     const mats = {
-      jacket: fin(clothMaterial(T.jacket, T.jacket_n, { key: 'jacket', a: colors.jacket, b: colors.jacket2, c: colors.line, inner: colors.hoodie, bump: 1.7, rough: 0.7, gain: 1.17, zones: JACKET_ZONES,
-        print: backPrint(colors.brand, colors.print), box: new THREE.Vector4(chestY + 0.03, chestY + 0.10, 0.30, 0.15) })),
-      pants: fin(clothMaterial(T.pants, T.pants_n, { key: 'pants', a: colors.pants, b: colors.pants2, c: colors.line, inner: colors.pants, bump: 1.8, rough: 0.78, gain: 1.22, zones: PANTS_ZONES, box: new THREE.Vector4(kneeY - 0.1, 0, 0, 0) })),
+      jacket: fin(clothMaterial(T.jacket, T.jacket_n, { key: 'jacket', a: colors.jacket, b: colors.jacket2, c: colors.line, bump: 1.25, rough: 0.72, zones: JACKET_PRINT, hip: J.thighL.y,
+        print: backPrint(colors.brand, colors.print), box: new THREE.Vector4(J.chest.y + 0.01, 0, 0.27, 0.135) }, this.wind)),
+      pants: fin(clothMaterial(T.pants, T.pants_n, { key: 'pants', a: colors.pants, b: colors.pants2, c: colors.pants2, bump: 1.25, rough: 0.8 }, this.wind)),
       face: mk(0xffffff, { map: T['face_' + (colors.body || 'm')], roughness: 0.55, envMapIntensity: 0.6 }),
       gaiter: mk(colors.gaiter, fab),
-      glove: mk(colors.glove, Object.assign({}, fab, { roughness: 0.6 })),
-      boots: mk(colors.boots, { map: T.boots, normalMap: T.boots_n, roughness: 0.5 }),
+      glove: mk(colors.glove, Object.assign({}, fab, vc, { roughness: 0.6 })),
+      boots: mk(colors.boots, Object.assign({}, vc, { roughness: 0.5 })),
       helmet: mk(0xffffff, { map: helmetTexture(colors), roughness: 0.3, envMapIntensity: 1.1, side: THREE.DoubleSide }),
       lens: mk(colors.lens, { metalness: 1, roughness: 0.08, envMapIntensity: 2.4 }),
       frame: mk(colors.frame, { roughness: 0.35 }),
       strap: mk(colors.strap, Object.assign({}, fab, { side: THREE.DoubleSide })),
       hair: mk(colors.hair || 0xffffff, { map: T.hair, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.6 }),
     };
-    mats.gloveL = mats.gloveR = mats.glove;
+    mats.gloveL = mats.gloveR = mats.glove; mats.mask = mats.gaiter;
 
     // Flaches Skelett: jeder Knochen bekommt Lage und Drehung direkt
     this.bone = {};
-    const bones = [], inv = [];
+    const bones = [];
     for (const n of DATA.bones) {
       const b = new THREE.Bone();
       b.position.copy(J[n]);
       this.body.add(b);
       this.bone[n] = b; bones.push(b);
-      inv.push(new THREE.Matrix4().makeTranslation(-J[n].x, -J[n].y, -J[n].z));
     }
-    const skeleton = new THREE.Skeleton(bones, inv);
+    const skeleton = new THREE.Skeleton(bones, D.inv);
+    const hide = colors.mask ? ['face', 'gaiter'] : ['mask'];
     for (const [part, geo] of Object.entries(D.geo)) {
+      if (hide.includes(part)) continue;
       const m = new THREE.SkinnedMesh(geo, mats[part]);
       m.bind(skeleton, new THREE.Matrix4());
       m.castShadow = !ghost; m.frustumCulled = false;
@@ -318,7 +347,7 @@ export class RiderModel {
       const p = [], uv = [];
       for (const t of tri) {
         const n = tx.subVectors(t[1], t[0]).cross(ty.subVectors(t[2], t[0]));
-        for (const q of (n.y > 0) === up ? t : [t[0], t[2], t[1]]) { p.push(q.x, q.y, q.z); uv.push(q.x / 0.32 + 0.5, 0.5 - q.z / 1.66); }
+        for (const q of (n.y > 0) === up ? t : [t[0], t[2], t[1]]) { p.push(q.x, q.y, q.z); uv.push((up ? q.x : -q.x) / 0.32 + 0.5, 0.5 - q.z / 1.66); }
       }
       const out = new THREE.BufferGeometry();
       out.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
@@ -368,7 +397,7 @@ export class RiderModel {
     this.edgeB = alongX ? V(0, 0.02, bb.max.z * 0.6) : V(bb.max.x * 0.6, 0.02, 0);
     this.pose = clonePose(POSE.ride);
     this.vel = Object.fromEntries(POSE_KEYS.map((k) => [k, [0, 0, 0]]));
-    Object.assign(this, { turn: 0, edge: 0, slide: 0, load: 0, popT: 9, twist: 0, landT: 9, wob: 0, dt: 0, elbow: [V(), V()] });
+    Object.assign(this, { turn: 0, edge: 0, slide: 0, load: 0, popT: 9, twist: 0, landT: 9, wob: 0, dt: 0, elbow: [V(), V()], edgeV: 0, lead: 0, bank: 0, style: 0, grip: { k: null, w: 0 }, calm: 1, phase: Math.random() * 9 });
     this.pitch = 0; this.squash = 0; this.squashV = 0; this.prevMode = 'ground'; this.prevVy = 0;
     this.solve(this.pose, 0, 0);
   }
@@ -385,11 +414,20 @@ export class RiderModel {
     this.root.position.set(R.x, R.y, -R.s);
     this.key.value = 0.3 + 0.7 * flood(R.x, R.s);
     const ease = (v, to, speed) => lerp(v, to, 1 - Math.exp(-dt * speed));
-    const ground = R.mode === 'ground', air = R.mode === 'air';
+    const ground = R.mode === 'ground', air = R.mode === 'air', p = this.pose;
 
     // Übergänge zwischen Boden und Luft
-    if (air && this.prevMode !== 'air') this.popT = 0;
-    if (!air && this.prevMode === 'air') { this.landT = 0; if (ground) this.squashV += clamp(-this.prevVy * 0.27, 0.8, 3.4); }
+    if (air && this.prevMode !== 'air') { this.popT = 0; this.style = (this.style + 1 + Math.floor(Math.abs(R.s))) % 4; }
+    if (!air && this.prevMode === 'air') {
+      this.landT = 0;
+      if (ground) {
+        const hit = clamp(-this.prevVy * 0.27, 0.8, 3.4);
+        this.squashV += hit;
+        // Arme fallen beim Aufprall und federn zurück
+        for (const h of ['hF', 'hB']) { this.vel[h][1] -= hit * 0.85; this.vel[h][2] += (h === 'hF' ? -1 : 1) * hit * 0.3; }
+        this.vel.look[1] += hit * 14;
+      }
+    }
     this.popT += dt; this.landT += dt;
     // Kompression in Mulden und Kicker-Radien, Entlastung auf Kuppen
     if (ground && this.prevMode === 'ground' && dt > 0) this.squashV += clamp((R.vy - this.prevVy) * 0.10, -0.5, 0.7);
@@ -401,48 +439,100 @@ export class RiderModel {
     }
 
     // ----- Zielpose zusammensetzen -----
-    this.edge = ease(this.edge, ground ? R.lean : 0, 7);                    // Kante baut sich weich auf
+    // Reihenfolge in der Kurve: erst Blick und Schultern (lead), dann Hüfte und Kante (edge)
+    const was = this.edge;
+    this.lead = ease(this.lead, ground ? R.lean : 0, 13);
+    this.edge = ease(this.edge, ground ? this.lead : 0, 7.5);
+    if (dt > 0) this.edgeV = ease(this.edgeV, (this.edge - was) / dt, 12);
     this.load = ease(this.load, R.held || R.popT > 0 ? 1 : 0, R.held ? 9 : 14);
     this.slide = ease(this.slide, ground && R.brake ? 1 : 0, 7);
-    let target;
-    const flipping = Math.abs(R.flipW) > 2.2, spinning = Math.abs(R.spinW) > 3;
-    if (R.mode === 'crash') target = POSE.slam;
-    else if (air) {
-      target = flipping ? POSE.flip : spinning ? POSE.spin : POSE.air;
-      if (this.popT < 0.34) target = blend(POSE.pop, target, clamp((this.popT - 0.10) / 0.24, 0, 1));
+    const regular = R.stance !== 1, side = regular ? 1 : -1;
+    let target, grab = null;
+    const flipping = Math.abs(R.flipW) > 2.2, spinning = Math.abs(R.spinW) > 2.5;
+    if (R.mode === 'crash') {
+      const t = R.crashT, tw = (x) => Math.sin(t * x + this.phase);
+      target = t < 0.2 ? blend(POSE.slam, POSE.tumble, t / 0.2) : t < 0.62 ? blend(POSE.tumble, POSE.sprawl, (t - 0.2) / 0.42) : blend(POSE.sprawl, POSE.rise, clamp((t - 0.88) / 0.3, 0, 1));
+      const loose = clamp(1.1 - t, 0, 1) * clamp(t / 0.15, 0, 1);              // Arme und Kopf schlackern
+      target = clonePose(target);
+      target.hF[0] += 0.16 * tw(11) * loose; target.hF[1] += 0.20 * tw(14) * loose; target.hB[1] += 0.20 * tw(12.5) * loose; target.hB[0] -= 0.16 * tw(9.5) * loose;
+      target.look[1] += 16 * tw(13) * loose; target.ch[2] += 10 * tw(10) * loose;
+    } else if (air) {
+      const s = this.style;
+      target = s % 2 ? POSE.airB : POSE.air;
+      if (spinning) target = blend(target, R.spinW * side > 0 ? POSE.spinL : POSE.spinR, clamp((Math.abs(R.spinW) - 2.5) / 3, 0, 1));
+      if (flipping) {
+        // Stelle im Salto: 0 = Absprung, 1 = wieder aufrecht
+        const f = Math.abs(R.flip) / (Math.PI * 2), q = f - Math.floor(f), first = f < 1, set = R.flipW > 0 ? POSE.setB : POSE.setF;
+        target = first && q < 0.34 ? blend(set, POSE.flip, clamp((q - 0.10) / 0.22, 0, 1)) : POSE.flip;
+        const over = R.y - groundHeight(R.x, R.s);
+        if (q > 0.66 && over < 5) target = blend(target, POSE.open, clamp((q - 0.66) / 0.24, 0, 1));
+      }
+      // Ollie: erst Spitze hoch, dann Knie nach
+      if (this.popT < 0.36 && !(flipping && this.popT > 0.2)) target = blend(POSE.pop, target, clamp((this.popT - 0.10) / 0.26, 0, 1));
       // kurz vor dem Boden die Beine ausfahren
       const over = R.y - groundHeight(R.x, R.s), eta = R.vy < 0 ? over / Math.max(2, -R.vy - 4) : 9;
-      if (eta < 0.42 && !flipping) target = blend(target, POSE.reach, clamp((0.42 - eta) / 0.2, 0, 1));
-      let g = null;
-      for (const k of GRAB_KEYS) if (R.grabW[k] > 0.12 && (!g || R.grabW[k] > R.grabW[g])) g = k;
-      if (g) target = blend(target, POSE[g], clamp(R.grabW[g] * 1.5, 0, 1));
-    } else if (R.mode === 'rail') target = POSE.rail;
-    else {
-      target = blend(POSE.ride, POSE.tuck, R.tuck ? 1 : clamp((R.v - 23) / 12, 0, 0.35));
-      const e = clamp(Math.abs(this.edge) * 1.25, 0, 1);
-      target = blend(target, this.edge > 0 !== (R.stance === 1) ? POSE.toe : POSE.heel, e);
+      for (const k of GRAB_KEYS) if (R.grabW[k] > 0.12 && (!grab || R.grabW[k] > R.grabW[grab])) grab = k;
+      if (grab) target = blend(target, POSE[grab], clamp(R.grabW[grab] * 1.5, 0, 1));
+      if (eta < 0.45 && !flipping) target = blend(target, POSE.reach, clamp((0.45 - eta) / 0.22, 0, 1) * (grab ? 1 - R.grabW[grab] : 1));
+      target = clonePose(target);
+      if (!flipping && !grab) {
+        // ruhiger Sprung: Hüfte gegen Schultern verdrehen (Shifty), Arme balancieren
+        const w = Math.sin(clamp(this.popT / 1.1, 0, 1) * Math.PI) * (spinning ? 0 : 1), d = s < 2 ? 1 : -1;
+        target.pel[0] -= 20 * w * d; target.ch[0] += 9 * w * d; target.roll += 0.10 * w * d;
+        const b = Math.sin(time * 5.2 + this.phase), c = Math.sin(time * 4.1 + this.phase * 2);
+        target.hF[1] += 0.07 * b; target.hB[1] -= 0.07 * b; target.hF[0] += 0.05 * c; target.hB[0] += 0.05 * b; target.ch[2] += 4 * b;
+      }
+    } else if (R.mode === 'rail') {
+      target = clonePose(POSE.rail);
+      // auf dem Rail ständig ausbalancieren
+      const b = Math.sin(time * 6.3 + this.phase) * 0.6 + Math.sin(time * 10.1) * 0.4;
+      target.hF[1] += 0.12 * b; target.hB[1] -= 0.12 * b; target.ch[2] += 7 * b; target.hip[0] += 0.02 * b; target.roll += 0.03 * b;
+    } else {
+      const go = clamp((R.v - 1.5) / 5, 0, 1), e = clamp(Math.abs(this.edge) * 1.25, 0, 1);
+      target = blend(POSE.idle, POSE.ride, go);
+      target = blend(target, POSE.tuck, R.tuck ? 1 : clamp((R.v - 23) / 12, 0, 0.35));
+      const toe = this.edge > 0 === regular;
+      target = blend(target, toe ? POSE.toe : POSE.heel, e);
       target = blend(target, POSE.brake, this.slide);
-      target = blend(target, POSE.load, this.load);
+      target = clonePose(blend(target, POSE.load, this.load));
+      const calm = (1 - this.load) * (1 - this.slide * 0.7), t = time + this.phase;
+      // Kantenwechsel: hochkommen und entlasten, im Kurvenscheitel tief in die Knie
+      const lift = clamp(Math.abs(this.edgeV) / 4, 0, 1) * (1 - e * 0.8) * calm;
+      target.hip[1] += 0.10 * lift; target.ch[1] -= 9 * lift; target.pel[1] -= 7 * lift; target.hF[1] += 0.08 * lift; target.hB[1] += 0.10 * lift;
+      // Schultern und Blick eilen der Hüfte voraus
+      const ahead = clamp((this.lead - this.edge) * 1.6, -1, 1) * calm;
+      target.ch[0] -= side * -24 * ahead; target.look[0] -= side * -16 * ahead; target.hF[0] += side * 0.16 * ahead; target.hB[0] -= side * 0.16 * ahead;
+      // kleine Gewichtsverlagerungen: niemand steht völlig still
+      const a = Math.sin(t * 1.7) * 0.6 + Math.sin(t * 2.9 + 1) * 0.4, b = Math.sin(t * 1.3 + 2) * 0.6 + Math.sin(t * 2.3) * 0.4, c = Math.sin(t * 2.1 + 4) * 0.55 + Math.sin(t * 3.7) * 0.45;
+      const m = calm * (1 - e * 0.5) * (R.tuck ? 0.35 : 1);
+      target.hip[1] += 0.022 * a * m; target.hip[2] += 0.026 * b * m; target.hip[0] += 0.012 * c * m;
+      target.pel[0] += 4 * b * m; target.ch[0] -= 5 * b * m; target.ch[1] += 3 * a * m; target.ch[2] += 3 * b * m;
+      target.hF[1] += 0.05 * c * m; target.hF[2] -= 0.03 * a * m; target.hB[1] -= 0.05 * a * m; target.hB[0] += 0.05 * b * m;
+      target.look[0] += (go < 0.5 ? 22 : 5) * Math.sin(t * 0.8) * m; target.look[1] += 3 * c * m;
     }
-    // Jeder Körperteil folgt der Pose wie an einer Feder; die Arme schwingen etwas nach
-    const p = this.pose, quick = air ? 1.5 : 1;
+
+    // Jeder Körperteil folgt der Pose wie an einer Feder
+    const quick = air ? 1.35 : 1;
     for (const key of POSE_KEYS) {
-      const arm = key === 'hF' || key === 'hB', k = (arm ? 95 : 150) * quick * quick, c = (arm ? 13.5 : 22) * quick, v = this.vel[key];
+      const k = SPRING[key][0] * quick * quick, c = SPRING[key][1] * quick, v = this.vel[key];
       for (let i = 0; i < 3; i++) {
         if (i >= p[key].length) break;
         for (let m = 0; m < n; m++) { v[i] += ((target[key][i] - p[key][i]) * k - v[i] * c) * h; p[key][i] += v[i] * h; }
       }
     }
     const a = 1 - Math.exp(-dt * (air ? 13 : 9));
-    p.bx = lerp(p.bx, target.bx, a); p.by = lerp(p.by, target.by, a); p.roll = lerp(p.roll, target.roll, a);
+    for (const k of POSE_NUMS) p[k] = lerp(p[k], target[k], k === 'nose' ? 1 - Math.exp(-dt * 17) : a);
+    // Hand schließt sich an der Boardkante
+    // Beim Wechsel erst loslassen, dann neu greifen
+    if (grab && (this.grip.k === grab || this.grip.w < 0.04)) this.grip.k = grab;
+    this.grip.w = ease(this.grip.w, grab && this.grip.k === grab ? clamp((R.grabW[grab] - 0.35) / 0.5, 0, 1) : 0, grab === this.grip.k ? 11 : 15);
 
     // Oberkörper dreht der Bewegung voraus und holt sie wieder ein
-    const lead = air ? clamp(-R.spinW * 5, -38, 38) : clamp(-this.edge * 16, -16, 16);
-    this.twist = ease(this.twist, lead, 9);
-    const rough = ground ? clamp(R.v / 24, 0.2, 1) * (1 + (R.brake ? 1.5 : 0)) : 0.25;
+    this.twist = ease(this.twist, air ? clamp(-R.spinW * 5, -38, 38) : clamp(-this.edge * 14, -14, 14), 9);
+    const rough = ground ? clamp(R.v / 24, 0, 1) * (1 + (R.brake ? 1.5 : 0)) : 0.2;
     this.wob = ease(this.wob, rough, 4);
     this.dt = dt;
-    this.solve(p, this.squash, time + R.lane, this.wob, this.twist);
+    this.wind.value.set(time % 100, clamp(R.v / 24, 0, 1.3), clamp(-this.squashV * 0.02, -0.03, 0.03), 0);
 
     // ----- Lage im Raum -----
     // Board fährt bei Schräglage leicht quer; beim Bremsen stellt es sich ganz quer (Fersenkante)
@@ -451,7 +541,7 @@ export class RiderModel {
     let pitch;
     if (ground || R.mode === 'crash') pitch = Math.atan((groundHeight(R.x, R.s + 0.6) - groundHeight(R.x, R.s - 0.5)) / 1.1);
     else if (R.mode === 'rail') pitch = Math.atan(railHeight(R.rail, R.s + 0.5) - railHeight(R.rail, R.s - 0.5));
-    else pitch = Math.atan(R.vy / Math.max(8, R.v)) * 0.55 + (this.popT < 0.3 ? 0.10 * (1 - this.popT / 0.3) : 0);
+    else pitch = Math.atan(R.vy / Math.max(8, R.v)) * 0.55;
     this.pitch = ease(this.pitch, pitch, air ? 6 : 14);
     // Quer gestelltes Board: das Gefälle wirkt dann seitlich
     const yaw = this.heading.rotation.y;
@@ -459,29 +549,34 @@ export class RiderModel {
     this.heading.rotation.z = 0;
 
     this.spin.rotation.y = -(R.spin + R.stance * Math.PI + R.board);
-    // Kurvenlage: ganzer Fahrer kippt in die Kurve, je schneller desto mehr
-    const bank = -this.edge * clamp(0.22 + R.v * 0.016, 0.25, 0.66);
-    this.body.rotation.z = (R.stance === 1 ? -bank : bank) * (1 - this.slide) + this.slide * (0.30 - this.pitch * 0.9);
+    // Kurvenlage: ganzer Fahrer kippt in die Kurve, je schneller desto mehr; der Oberkörper richtet sich dagegen auf
+    const bank = -this.edge * clamp(0.20 + R.v * 0.014, 0.22, 0.56);
+    this.bank = (R.stance === 1 ? -bank : bank) * (1 - this.slide) + this.slide * (0.30 - this.pitch * 0.9);
+    this.body.rotation.z = this.bank;
+    this.body.position.y = -0.95 + Math.abs(Math.sin(this.bank)) * 0.10;
+    this.solve(p, this.squash, time + R.lane, this.wob, this.twist, this.bank);
     this.flip.position.y = 0.95;
     this.flip.rotation.set(R.flip, 0, 0);
     if (R.mode === 'crash') {
       // Sturz: überschlagen, auf dem Rücken ausrutschen, wieder aufstehen
-      const t = R.crashT, roll = 1 - Math.pow(1 - clamp(t / 0.62, 0, 1), 2), up = clamp((t - 1.02) / 0.42, 0, 1), lie = roll * (1 - up * up * (3 - 2 * up));
+      const t = R.crashT, roll = 1 - Math.pow(1 - clamp(t / 0.62, 0, 1), 2), up = clamp((t - 1.0) / 0.42, 0, 1), lie = roll * (1 - up * up * (3 - 2 * up));
       this.flip.rotation.set(Math.sin(roll * Math.PI) * 0.9, Math.sin(t * 3) * 0.5 * lie, -(roll * Math.PI * 2 - Math.PI * 2 + 1.38) * (roll < 1 ? roll : lie));
       this.flip.position.y = 0.95 - 0.68 * lie + Math.sin(clamp(t / 0.55, 0, 1) * Math.PI) * 0.55;
     }
   }
 
   // Pose -> Lage aller Knochen
-  solve(p, down, time, rough = 0, twist = 0) {
+  solve(p, down, time, rough = 0, twist = 0, bank = 0) {
     const { J, bone } = this;
     const wob = (Math.sin(time * 4.3) * 0.5 + Math.sin(time * 7.1 + 1.3) * 0.35 + Math.sin(time * 1.7) * 0.5) * rough;      // Unruhe der Piste
     const bump = wob * 0.009;
     this.board.position.set(p.bx, p.by, 0);
-    this.board.rotation.z = p.roll;
+    const qB = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), p.roll).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), p.nose));
+    this.board.quaternion.copy(qB);
 
-    const qP = bodyQuat([p.pel[0] + twist * 0.35, p.pel[1] + down * 40, p.pel[2]]), qC = bodyQuat([p.ch[0] + twist, p.ch[1] + down * 85 + wob * 1.6, p.ch[2] + wob * 1.1]);
-    const qL = bodyQuat([p.look[0] + twist * 1.15, p.look[1] - down * 20, 0]);
+    const qP = bodyQuat([p.pel[0] + twist * 0.35, p.pel[1] + down * 40, p.pel[2]]), qC = bodyQuat([p.ch[0] + twist, p.ch[1] + down * 85 + bank * 57 * 0.42 + wob * 1.4, p.ch[2] + wob * 1.1]);
+    // Der Kopf bleibt ruhig: er gleicht Schräglage und Stöße aus
+    const qL = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -bank * 0.62).multiply(bodyQuat([p.look[0] + twist * 1.15, p.look[1] - down * 20 - wob * 0.8, 0]));
     const set = (n, pos, q) => { bone[n].position.copy(pos); bone[n].quaternion.copy(q); };
     const at = (parent, child) => J[child].clone().sub(J[parent]).applyQuaternion(bone[parent].quaternion).add(bone[parent].position);
     const mix = (a, b, t) => a.clone().slerp(b, t);
@@ -494,7 +589,6 @@ export class RiderModel {
     set('neck', at('chest', 'neck'), mix(qC, qL, 0.45));
     set('head', at('neck', 'head'), qL);
 
-    const qB = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), p.roll);
     SIDES.forEach((s, i) => {
       const side = i ? 1 : -1;
       // Bein: Knöchel sitzt fest in der Bindung
@@ -514,6 +608,9 @@ export class RiderModel {
       target.x += down * 0.35;
       // Arme machen die Drehung des Oberkörpers mit
       target.sub(hip).applyAxisAngle(tz.set(0, 1, 0), twist * RAD * 0.8).add(hip);
+      // Griff: Handgelenk genau an die Boardkante
+      const grip = this.grip.k && GRIP[this.grip.k];
+      if (grip && grip[2] === i && this.grip.w > 0.01) target.lerp(V(grip[0] * 1.25, 0.085, grip[1]).applyQuaternion(qB).add(this.board.position), this.grip.w);
       set('clav' + s, at('chest', 'clav' + s), qC);
       const lift = clamp((target.y - at('clav' + s, 'uarm' + s).y) * 0.9 + 0.12, -0.12, 0.42);
       bone['clav' + s].quaternion.copy(qC).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), side * -lift));
@@ -542,8 +639,8 @@ export class RiderModel {
 }
 
 export const COLORS = {
-  player: { body: 'm', jacket: '#ff6512', jacket2: '#1b2650', line: '#f3f5f9', hoodie: '#c9ced8', print: '#f3f5f9', pants: '#27305a', pants2: '#1c2346', gaiter: '#11131c', glove: '#16181f', boots: '#3a3f4c', helmet: '#f0f2f6', helmet2: '#141b38', logo: '#ff6a1a', lens: '#ff8a2b', frame: '#101218', strap: '#ff6512', board: '#0596b4', accent: '#ffd23f', brand: 'GIPFEL', css: '#ff6a00' },
-  Max:    { body: 'm', jacket: '#b5121f', jacket2: '#17181d', line: '#ffc21a', hoodie: '#3b3d45', print: '#ffc21a', pants: '#26282f', pants2: '#1b1c22', gaiter: '#17181d', glove: '#d9a00f', boots: '#c9ccd3', helmet: '#17181d', helmet2: '#b5121f', logo: '#ffc21a', lens: '#ffd23f', frame: '#17181d', strap: '#b5121f', board: '#d99a05', accent: '#111111', brand: 'MAX', css: '#e8272f' },
+  player: { body: 'm', mask: true, jacket: '#ff6512', jacket2: '#222c48', line: '#f3f5f9', hoodie: '#c9ced8', print: '#f3f5f9', pants: '#4a5164', pants2: '#2a3042', gaiter: '#11131c', glove: '#16181f', boots: '#3a3f4c', helmet: '#f0f2f6', helmet2: '#141b38', logo: '#ff6a1a', lens: '#ff8a2b', frame: '#101218', strap: '#ff6512', board: '#0596b4', accent: '#ffd23f', brand: 'GIPFEL', css: '#ff6a00' },
+  Max:    { body: 'm', mask: true, jacket: '#b5121f', jacket2: '#17181d', line: '#ffc21a', hoodie: '#3b3d45', print: '#ffc21a', pants: '#26282f', pants2: '#1b1c22', gaiter: '#17181d', glove: '#d9a00f', boots: '#c9ccd3', helmet: '#17181d', helmet2: '#b5121f', logo: '#ffc21a', lens: '#ffd23f', frame: '#17181d', strap: '#b5121f', board: '#d99a05', accent: '#111111', brand: 'MAX', css: '#e8272f' },
   Lena:   { body: 'f', jacket: '#6d28c9', jacket2: '#e6e0f4', line: '#27d79a', hoodie: '#27d79a', print: '#ffffff', pants: '#e2ddeb', pants2: '#cfc8dd', gaiter: '#6d28c9', glove: '#e6e0f4', boots: '#e8e8ee', helmet: '#e6e0f4', helmet2: '#6d28c9', logo: '#6d28c9', lens: '#6ce8ff', frame: '#f2f0f8', strap: '#27d79a', hair: '#c79a5c', board: '#14a96a', accent: '#ffffff', brand: 'LENA', css: '#a855f7' },
   Kai:    { body: 'm', jacket: '#0b7a47', jacket2: '#e9ecef', line: '#0b2a52', hoodie: '#20242c', print: '#0b7a47', pants: '#6b5236', pants2: '#574229', gaiter: '#20242c', glove: '#2a1f14', boots: '#4a3a2a', helmet: '#0a72b0', helmet2: '#0b2a52', logo: '#ffffff', lens: '#b45cff', frame: '#e9ecef', strap: '#0b2a52', board: '#d11a40', accent: '#ffffff', brand: 'KAI', css: '#16a34a' },
 };
