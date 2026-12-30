@@ -36,6 +36,7 @@
   <div id="lens"></div>
   <div id="combo"></div>
   <div id="popups"></div>
+  <div id="height" class="hidden"><b>0</b><i>m</i></div>
   <div id="warn" class="hidden">LOSLASSEN!</div>
   <div id="cue" class="hidden"></div>
   <div id="banner" class="hidden"></div>
@@ -54,6 +55,7 @@
       <div class="pad grab" data-g="tail" style="--a:115"><b>TAIL</b><i>350</i></div>
       <div class="pad grab" data-g="melon" style="--a:148"><b>MELON</b><i>250</i></div>
       <div class="pad grab" data-g="indy" style="--a:181"><b>INDY</b><i>150</i></div>
+      <div id="btn-turn"><b>↻</b><i>ZURÜCKDREHEN</i></div>
       <div class="pad" id="btn-jump"><b>SPRUNG</b><i>halten</i></div>
     </div>
   </div>
@@ -126,13 +128,15 @@
         <li><b>Stick links</b>: ← → lenken, ↑ Tempohocke (schneller), ↓ bremsen.</li>
         <li><b>SPRUNG rechts halten</b> = in die Knie gehen und Schwung laden. <b>Loslassen = springen.</b></li>
         <li><b>Am Kicker</b> erst kurz vor der blauen Kante loslassen. Ganz knapp = <b>Perfect Pop</b> (+100, höher).</li>
-        <li><b>In der Luft</b>: Stick ← → drehen (180 bis 1080).</li>
+        <li><b>In der Luft</b>: Stick ← → drehen (180 bis 1080). <b>Verdreht?</b> Stick in die Gegenrichtung dreht dich zurück, das gilt auch beim Salto.</li>
+        <li><b>Rückwärts gelandet?</b> Der Knopf <b>ZURÜCKDREHEN</b> dreht dich am Boden wieder nach vorn.</li>
+        <li><b>Halfpipe</b>: mit Schwung schräg die Wand hoch, an der blauen Kante springen. SPRUNG im richtigen Moment loslassen = höher. Höhe gibt Punkte.</li>
         <li><b>Backflip</b>: in der Luft einmal auf den großen Knopf tippen oder den Stick kurz nach ↓ ziehen. <b>Frontflip</b>: Stick kurz nach ↑. Der Salto dreht sich von allein zu Ende, zweimal = Double.</li>
         <li><b>Grab-Knöpfe</b> in der Luft halten: Method 500 · Tail 350 · Melon 250 · Indy 150. <u>Vor der Landung loslassen!</u></li>
         <li><b>Rails</b>: drauffahren oder draufspringen (+200). Stick zur Seite = Boardslide, SPRUNG = abspringen.</li>
         <li>Mehrere Tricks in einem Sprung = <b>Combo</b>. Gerade landen baut den <b>Streak</b> auf und gibt einen <b>Tempo-Schub</b>.</li>
       </ul>
-      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste halten und loslassen = Sprung, in der Luft = Backflip · I J K L Grabs · P Pause</p>
+      <p class="keys">Tastatur: Pfeiltasten / WASD · Leertaste halten und loslassen = Sprung, in der Luft = Backflip · I J K L Grabs · R zurückdrehen · P Pause</p>
       <button class="big" data-goto="menu">OK</button>
     </div>
   </div>

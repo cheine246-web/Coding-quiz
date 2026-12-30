@@ -1,11 +1,11 @@
 // Offline spielbar nach dem ersten Laden. Network-first, damit Updates sofort ankommen.
-const CACHE = 'gipfelking-v6';
+const CACHE = 'gipfelking-v7';
 const FILES = ['./', 'index.html', 'style.css', 'icon.svg', 'manifest.webmanifest',
   'js/main.js', 'js/audio.js', 'js/render.js', 'js/sim.js', 'js/track.js', 'js/net.js', 'vendor/three.min.js', 'vendor/peerjs.min.js',
   'js/gfx/noise.js', 'js/gfx/textures.js', 'js/gfx/sky.js', 'js/gfx/terrain.js', 'js/gfx/scenery.js', 'js/gfx/trees.js', 'js/gfx/world.js', 'js/gfx/rider.js', 'js/gfx/fx.js', 'js/gfx/post.js', 'js/gfx/light.js',
   'models/rider.bin', 'models/jacket.webp', 'models/jacket_n.webp', 'models/pants.webp', 'models/pants_n.webp', 
   'models/face_m.webp', 'models/face_f.webp', 'models/hair.webp',
-  'models/rocks.bin', 'models/rock0.webp', 'models/rock0_n.webp', 'models/rock1.webp', 'models/rock1_n.webp', 'models/snow.webp', 'models/powder.webp', 'world/sky.webp', 'world/crowd.webp', 'world/night_sky.webp', 'world/thumb_park.webp', 'world/thumb_night.webp',
+  'models/rocks.bin', 'models/rock0.webp', 'models/rock0_n.webp', 'models/rock1.webp', 'models/rock1_n.webp', 'models/snow.webp', 'models/powder.webp', 'world/sky.webp', 'world/crowd.webp', 'world/night_sky.webp', 'world/thumb_park.webp', 'world/thumb_night.webp', 'world/thumb_pipe.webp',
   ...['carve', 'glide', 'wind', 'grind', 'land1', 'land2', 'land3', 'pop', 'crash', 'swish1', 'swish2', 'swish3', 'tick', 'cheer', 'note1', 'note2', 'note3', 'note4', 'note5'].map((n) => 'audio/' + n + '.mp3'),
   'fonts/barlow-600.woff2', 'fonts/barlow-800.woff2', 'fonts/barlow-900.woff2'];
 

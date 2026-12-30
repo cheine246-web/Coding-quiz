@@ -5,7 +5,7 @@
 import { flood } from './light.js';
 import * as THREE from '../../vendor/three.min.js';
 import { RoundedBoxGeometry } from '../../vendor/three.min.js';
-import { groundHeight, railHeight } from '../track.js';
+import { SLOPE, LIP, groundHeight, railHeight, wallHeight, wallTilt } from '../track.js';
 import { GRAB_KEYS } from '../sim.js';
 import { boardTexture, canvas, texture, noiseNormal } from './textures.js';
 import { lerp, clamp } from './noise.js';
@@ -70,47 +70,47 @@ const P0 = { bx: 0, by: 0, roll: 0, nose: 0 };
 const POSE = {
   // Am Start: aufrecht, Arme hängen locker
   idle:   { ...P0, hip: [-0.07, 0.86, 0.02], pel: [16, 8, 1], ch: [30, 7, 1], look: [62, 4], hF: [0.20, -0.02, -0.34], hB: [0.13, -0.04, 0.33] },
-  // Fahren: locker in den Knien, vordere Hand zeigt den Weg, hintere tief neben der Hüfte
-  ride:   { ...P0, hip: [-0.11, 0.79, 0.03], pel: [18, 18, 0], ch: [40, 22, -2], look: [80, 6], hF: [0.24, 0.05, -0.50], hB: [0.20, 0.00, 0.40] },
-  tuck:   { ...P0, hip: [-0.18, 0.60, 0.00], pel: [28, 46, 0], ch: [54, 60, -2], look: [84, -4], hF: [0.36, 0.02, -0.30], hB: [-0.08, 0.06, 0.38] },
+  // Fahren: locker in den Knien, vordere Hand zeigt den Weg, hintere locker seitlich nach hinten
+  ride:   { ...P0, hip: [-0.11, 0.79, 0.03], pel: [18, 18, 0], ch: [40, 22, -2], look: [80, 6], hF: [0.24, 0.05, -0.50], hB: [0.18, 0.09, 0.37] },
+  tuck:   { ...P0, hip: [-0.18, 0.60, 0.00], pel: [28, 46, 0], ch: [54, 60, -2], look: [84, -4], hF: [0.36, 0.02, -0.30], hB: [0.16, 0.07, 0.14] },
   // Zehenkante: Knie und Hüfte schieben über die Zehen, Brust bleibt offen, vordere Hand Richtung Schnee
-  toe:    { ...P0, hip: [0.02, 0.76, 0.01], pel: [28, 12, 0], ch: [58, 26, -5], look: [96, 5], hF: [0.32, 0.02, -0.46], hB: [-0.12, 0.30, 0.50] },
+  toe:    { ...P0, hip: [0.02, 0.76, 0.01], pel: [28, 12, 0], ch: [58, 26, -5], look: [96, 5], hF: [0.32, 0.02, -0.46], hB: [0.16, 0.28, 0.33] },
   // Fersenkante: tief in die Hocke setzen, Arme zum Ausgleich vor den Körper
-  heel:   { ...P0, hip: [-0.26, 0.66, 0.02], pel: [12, 32, 0], ch: [30, 38, 2], look: [74, 4], hF: [0.44, 0.02, -0.50], hB: [0.42, 0.02, 0.34] },
+  heel:   { ...P0, hip: [-0.26, 0.66, 0.02], pel: [12, 32, 0], ch: [30, 38, 2], look: [74, 4], hF: [0.44, 0.02, -0.50], hB: [0.33, 0.11, 0.47] },
   brake:  { ...P0, hip: [-0.34, 0.63, 0.00], pel: [4, 36, 0], ch: [8, 34, 0], look: [12, 8], hF: [0.44, 0.24, -0.50], hB: [0.46, 0.18, 0.46] },
   // Anlauf zum Sprung: tief laden, Gewicht nach hinten, Arme zurück
-  load:   { ...P0, hip: [-0.22, 0.54, 0.09], pel: [16, 46, 2], ch: [34, 50, 6], look: [78, 2], hF: [0.10, -0.08, -0.34], hB: [-0.26, 0.04, 0.42] },
+  load:   { ...P0, hip: [-0.22, 0.54, 0.09], pel: [16, 46, 2], ch: [34, 50, 6], look: [78, 2], hF: [0.10, -0.08, -0.34], hB: [0.23, 0.02, 0.39] },
   // Ollie Teil 1: vorderes Bein zieht die Spitze hoch, hinteres drückt ab, Arme reißen hoch
-  pop:    { ...P0, hip: [-0.05, 0.96, -0.02], pel: [16, 4, -4], ch: [32, 0, -6], look: [74, 2], hF: [0.26, 0.50, -0.56], hB: [0.04, 0.42, 0.58], by: 0.06, nose: 0.30 },
+  pop:    { ...P0, hip: [-0.05, 0.96, -0.02], pel: [16, 4, -4], ch: [32, 0, -6], look: [74, 2], hF: [0.26, 0.50, -0.56], hB: [0.13, 0.31, 0.54], by: 0.06, nose: 0.30 },
   // Ollie Teil 2: Knie kommen hoch, Board wird waagerecht
-  air:    { ...P0, hip: [-0.13, 0.76, 0.01], pel: [14, 30, 0], ch: [32, 30, 0], look: [74, 20], hF: [0.22, 0.26, -0.60], hB: [0.10, 0.34, 0.54], by: 0.25, nose: 0.05 },
-  airB:   { ...P0, hip: [-0.10, 0.80, 0.03], pel: [20, 22, 4], ch: [46, 24, 6], look: [78, 18], hF: [0.30, 0.10, -0.50], hB: [-0.06, 0.52, 0.50], by: 0.24, nose: -0.10 },
+  air:    { ...P0, hip: [-0.13, 0.76, 0.01], pel: [14, 30, 0], ch: [32, 30, 0], look: [74, 20], hF: [0.26, 0.21, -0.71], hB: [0.27, 0.16, 0.47], by: 0.25, nose: 0.05 },
+  airB:   { ...P0, hip: [-0.10, 0.80, 0.03], pel: [20, 22, 4], ch: [46, 24, 6], look: [78, 18], hF: [0.30, 0.10, -0.50], hB: [0.22, 0.30, 0.46], by: 0.24, nose: -0.10 },
   // Drehung: vordere Schulter öffnet, hintere Hand kommt vor die Brust (oder umgekehrt)
   spinL:  { ...P0, hip: [-0.12, 0.76, 0], pel: [16, 28, 0], ch: [28, 26, -4], look: [62, 12], hF: [-0.12, 0.34, -0.46], hB: [0.34, 0.24, 0.06], by: 0.27, nose: 0.02 },
-  spinR:  { ...P0, hip: [-0.12, 0.76, 0], pel: [14, 28, 0], ch: [20, 26, 4], look: [48, 12], hF: [0.36, 0.24, -0.08], hB: [-0.16, 0.36, 0.46], by: 0.27, nose: -0.02 },
+  spinR:  { ...P0, hip: [-0.12, 0.76, 0], pel: [14, 28, 0], ch: [20, 26, 4], look: [48, 12], hF: [0.36, 0.24, -0.08], hB: [0.18, 0.21, 0.54], by: 0.27, nose: -0.02 },
   // Salto: Ansatz (strecken, Blick nach oben) - eng hocken - öffnen und Landung suchen
-  setB:   { ...P0, hip: [0.00, 0.94, -0.02], pel: [14, -10, 0], ch: [24, -18, 0], look: [44, -34], hF: [0.20, 0.78, -0.48], hB: [0.10, 0.76, 0.50], by: 0.08, nose: 0.20 },
+  setB:   { ...P0, hip: [0.00, 0.94, -0.02], pel: [14, -10, 0], ch: [24, -18, 0], look: [44, -34], hF: [0.20, 0.78, -0.48], hB: [0.06, 0.70, 0.62], by: 0.08, nose: 0.20 },
   setF:   { ...P0, hip: [-0.12, 0.86, 0.02], pel: [14, 34, 0], ch: [24, 46, 0], look: [44, 40], hF: [0.46, 0.34, -0.32], hB: [0.40, 0.30, 0.34], by: 0.10, nose: -0.16 },
   flip:   { ...P0, hip: [-0.14, 0.76, 0], pel: [12, 50, 0], ch: [18, 58, 0], look: [40, 26], hF: [0.34, -0.10, -0.36], hB: [0.32, -0.12, 0.34], by: 0.40 },
-  open:   { ...P0, hip: [-0.09, 0.84, 0], pel: [16, 18, 0], ch: [30, 16, 0], look: [66, 12], hF: [0.20, 0.38, -0.58], hB: [0.12, 0.36, 0.56], by: 0.14 },
+  open:   { ...P0, hip: [-0.09, 0.84, 0], pel: [16, 18, 0], ch: [30, 16, 0], look: [66, 12], hF: [0.19, 0.37, -0.70], hB: [0.22, 0.29, 0.53], by: 0.14 },
   // Landung vorbereiten: Beine lang, Blick auf den Aufsprung
-  reach:  { ...P0, hip: [-0.08, 0.89, 0], pel: [18, 14, 0], ch: [38, 14, 0], look: [78, 28], hF: [0.24, 0.30, -0.56], hB: [0.14, 0.26, 0.54], by: 0.02 },
+  reach:  { ...P0, hip: [-0.08, 0.89, 0], pel: [18, 14, 0], ch: [38, 14, 0], look: [78, 28], hF: [0.18, 0.27, -0.66], hB: [0.21, 0.24, 0.49], by: 0.02 },
   indy:   { ...P0, hip: [-0.16, 0.74, 0], pel: [12, 48, 0], ch: [20, 74, 10], look: [58, 26], hF: [-0.04, 0.66, -0.52], hB: [0.30, -0.28, 0.02], by: 0.30, roll: 0.12 },
-  melon:  { ...P0, hip: [0.02, 0.74, 0], pel: [28, 30, 0], ch: [44, 52, -22], look: [74, 22], hF: [-0.13, -0.26, -0.10], hB: [0.10, 0.56, 0.54], bx: -0.02, by: 0.32, roll: -0.18 },
+  melon:  { ...P0, hip: [0.02, 0.74, 0], pel: [28, 30, 0], ch: [44, 52, -22], look: [74, 22], hF: [-0.13, -0.26, -0.10], hB: [0.30, 0.42, 0.18], bx: -0.02, by: 0.32, roll: -0.18 },
   tail:   { ...P0, hip: [-0.10, 0.76, 0.08], pel: [8, 36, 14], ch: [14, 50, 34], look: [60, 20], hF: [0.06, 0.66, -0.54], hB: [0.08, -0.24, 0.66], by: 0.30, nose: -0.10 },
-  method: { ...P0, hip: [0.14, 0.86, 0], pel: [22, -8, 0], ch: [46, -6, -24], look: [74, 6], hF: [-0.36, -0.10, -0.16], hB: [-0.06, 0.86, 0.44], bx: -0.34, by: 0.50, roll: -0.95 },
-  rail:   { ...P0, hip: [-0.12, 0.74, 0], pel: [10, 26, 0], ch: [22, 26, 0], look: [76, 14], hF: [0.20, 0.30, -0.62], hB: [0.10, 0.34, 0.60] },
+  method: { ...P0, hip: [0.14, 0.86, 0], pel: [22, -8, 0], ch: [46, -6, -24], look: [74, 6], hF: [-0.36, -0.10, -0.16], hB: [-0.06, 0.74, 0.43], bx: -0.34, by: 0.50, roll: -0.95 },
+  rail:   { ...P0, hip: [-0.12, 0.74, 0], pel: [10, 26, 0], ch: [22, 26, 0], look: [76, 14], hF: [0.23, 0.31, -0.72], hB: [0.27, 0.29, 0.56] },
   // Sturz: abfangen - überschlagen - ausrutschen - aufrappeln
   slam:   { ...P0, hip: [-0.02, 0.66, -0.10], pel: [22, 34, -6], ch: [40, 44, -10], look: [60, 10], hF: [0.40, 0.18, -0.46], hB: [0.44, 0.24, 0.26], by: 0.06 },
   tumble: { ...P0, hip: [-0.12, 0.72, 0.02], pel: [10, 40, 10], ch: [16, 52, 14], look: [28, 34], hF: [0.34, 0.36, -0.34], hB: [0.22, 0.52, 0.42], by: 0.26, roll: 0.15 },
   sprawl: { ...P0, hip: [-0.08, 0.80, 0.04], pel: [8, 10, 8], ch: [14, 12, 12], look: [30, 22], hF: [0.10, 0.40, -0.62], hB: [-0.02, 0.34, 0.64], by: 0.14, roll: 0.10 },
-  rise:   { ...P0, hip: [-0.30, 0.50, 0.04], pel: [10, 44, 0], ch: [22, 52, 0], look: [56, -4], hF: [0.40, 0.04, -0.36], hB: [0.10, -0.16, 0.40] },
+  rise:   { ...P0, hip: [-0.30, 0.50, 0.04], pel: [10, 44, 0], ch: [22, 52, 0], look: [56, -4], hF: [0.40, 0.04, -0.36], hB: [0.25, -0.10, 0.35] },
 };
 const POSE_KEYS = ['hip', 'pel', 'ch', 'look', 'hF', 'hB'], POSE_NUMS = Object.keys(P0);
 // Greifpunkt an der Boardkante [quer, längs] und welche Hand (0 = vorn)
 const GRIP = { indy: [0.145, 0.03, 1], melon: [-0.145, -0.07, 0], tail: [0.02, 0.77, 1], method: [-0.145, -0.12, 0] };
 // Federn: Kopf und Becken führen, Brust folgt, Arme schwingen nach [Kraft, Dämpfung]
-const SPRING = { hip: [170, 23], pel: [150, 22], ch: [115, 17.5], look: [150, 21], hF: [82, 11.5], hB: [70, 10.5] };
+const SPRING = { hip: [170, 23], pel: [150, 22], ch: [115, 17.5], look: [150, 21], hF: [82, 11.5], hB: [92, 14.5] };
 // weicher Übergang zwischen zwei Posen
 const blend = (a, b, t) => {
   if (t <= 0) return a; if (t >= 1) return b;
@@ -260,7 +260,8 @@ export class RiderModel {
     this.flip = new THREE.Group(); this.flip.position.y = 0.95;
     this.spin = new THREE.Group();
     this.body = new THREE.Group(); this.body.position.y = -0.95;
-    this.root.add(this.heading); this.heading.add(this.slope); this.slope.add(this.flip);
+    this.tilt = new THREE.Group();                 // Halfpipe: Fahrer steht senkrecht auf der Wand
+    this.root.add(this.tilt); this.tilt.add(this.heading); this.heading.add(this.slope); this.slope.add(this.flip);
     this.flip.add(this.spin); this.spin.add(this.body);
 
     this.materials = [];
@@ -424,13 +425,13 @@ export class RiderModel {
         const hit = clamp(-this.prevVy * 0.27, 0.8, 3.4);
         this.squashV += hit;
         // Arme fallen beim Aufprall und federn zurück
-        for (const h of ['hF', 'hB']) { this.vel[h][1] -= hit * 0.85; this.vel[h][2] += (h === 'hF' ? -1 : 1) * hit * 0.3; }
+        for (const h of ['hF', 'hB']) { this.vel[h][1] -= hit * (h === 'hF' ? 0.75 : 0.55); this.vel[h][2] += (h === 'hF' ? -0.3 : 0.15) * hit; }
         this.vel.look[1] += hit * 14;
       }
     }
     this.popT += dt; this.landT += dt;
     // Kompression in Mulden und Kicker-Radien, Entlastung auf Kuppen
-    if (ground && this.prevMode === 'ground' && dt > 0) this.squashV += clamp((R.vy - this.prevVy) * 0.10, -0.5, 0.7);
+    if (ground && this.prevMode === 'ground' && dt > 0) this.squashV += clamp((R.vy - this.prevVy) * 0.10, -0.5, 0.7) * (wallHeight(R.s) > 0.1 && Math.abs(R.x) > LIP - 5 ? 0.35 : 1);
     this.prevMode = R.mode; this.prevVy = R.vy;
     const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
     for (let i = 0; i < n; i++) {
@@ -542,6 +543,11 @@ export class RiderModel {
     if (ground || R.mode === 'crash') pitch = Math.atan((groundHeight(R.x, R.s + 0.6) - groundHeight(R.x, R.s - 0.5)) / 1.1);
     else if (R.mode === 'rail') pitch = Math.atan(railHeight(R.rail, R.s + 0.5) - railHeight(R.rail, R.s - 0.5));
     else pitch = Math.atan(R.vy / Math.max(8, R.v)) * 0.55;
+    // In der Halfpipe steht der Fahrer quer zur Wand; über der Kante richtet er sich etwas auf
+    const wall = wallHeight(R.s), over = R.y - groundHeight(Math.sign(R.x) * (LIP + 0.01), R.s), wallAir = air && wall > 0.6 && Math.abs(R.x) > LIP - 1.4;
+    let tilt = wall > 0.02 && !(air && !wallAir) ? Math.sign(R.x) * wallTilt(R.x, wall) : 0;
+    if (wallAir) { tilt *= 1 - 0.40 * clamp(over / 3.5, 0, 1); pitch = -Math.atan(SLOPE); }
+    this.tilt.rotation.z = this.lean = ease(this.lean || 0, tilt, air ? 9 : 26);
     this.pitch = ease(this.pitch, pitch, air ? 6 : 14);
     // Quer gestelltes Board: das Gefälle wirkt dann seitlich
     const yaw = this.heading.rotation.y;

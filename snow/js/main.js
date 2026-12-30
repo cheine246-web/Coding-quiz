@@ -1,10 +1,10 @@
 // =====================================================================
 // Spielablauf, Eingabe (Sticks/Tastatur), HUD, Sound, Highscores
 // =====================================================================
-import { newRider, newInput, stepRider, botInput, trickItems, comboMult, streakMult, predictAir, nextKicker } from './sim.js';
+import { newRider, newInput, stepRider, botInput, trickItems, comboMult, streakMult, predictAir, nextKicker, nextLip } from './sim.js';
 import { createView } from './render.js';
 import { loadRider } from './gfx/rider.js';
-import { LEVEL, LEVELS, FINISH } from './track.js';
+import { LEVEL, LEVELS, FINISH, PIPE, LIP, groundHeight } from './track.js';
 import { createNet, Remote, packRider, cleanName, cleanCode, MAX_PLAYERS } from './net.js';
 import { createAudio } from './audio.js';
 
@@ -114,10 +114,10 @@ function updateHud(dt) {
   } else if (R.mode === 'rail') {
     chips = '<span class="chip">' + (R.board ? 'Boardslide ' : 'Grind ') + '+' + fmt(R.railPts) + '</span>';
   } else if (R.mode === 'ground' && !R.done) {
-    const k = nextKicker(R.x, R.s);
-    if (k) {
-      // Zeit bis zur Kante: erst "halten", kurz davor "loslassen"
-      const eta = (k.s - R.s) / Math.max(R.v, 5);
+    const k = nextKicker(R.x, R.s), lip = nextLip(R);
+    if (k || lip !== null) {
+      // Zeit bis zur Kante (Wand oder Kicker): erst "halten", kurz davor "loslassen"
+      const eta = lip !== null ? lip : (k.s - R.s) / Math.max(R.v, 5);
       if (R.popT > 0) cue = 3; else if (eta < 0.24) cue = R.held ? 2 : 1; else if (eta < 1.3) cue = R.held ? 4 : 1;
     }
   }
@@ -128,6 +128,11 @@ function updateHud(dt) {
     $('cue').textContent = ['', 'SPRUNG HALTEN', 'LOSLASSEN!', '✓', 'HALTEN …', touch ? 'KNOPF TIPPEN ODER STICK ↓ = BACKFLIP' : 'LEERTASTE ODER ↓ = BACKFLIP'][v];
     $('btn-jump').classList.toggle('call', v === 1); $('btn-jump').classList.toggle('now', v === 2);
   });
+  // rückwärts unterwegs: Knopf zum Zurückdrehen anbieten
+  set('turn', R.stance === 1 && R.mode === 'ground' && !R.done, (v) => $('controls').classList.toggle('switch', v));
+  // Höhe über der Halfpipe-Kante
+  const high = R.pipe && R.airT > 0.12 ? Math.max(0, Math.round((R.y - groundHeight(R.pipe.sd * (LIP + 0.1), R.s)) * 10) / 10) : 0;
+  set('high', high, (v) => { $('height').classList.toggle('hidden', !v); if (v) $('height').firstElementChild.textContent = v.toFixed(1).replace('.', ','); });
   set('air', R.mode === 'air', (v) => {
     $('controls').classList.toggle('air', v);
     const t = v ? ['FRONTFLIP', 'BACKFLIP'] : ['TEMPO', 'BREMSE'];
@@ -158,6 +163,8 @@ function handle(e) {
       popup(e.perfect ? 'PERFECT POP!  +100' : e.late ? 'SPÄT LOSGELASSEN' : 'POP!', e.perfect ? 'lime' : e.late ? 'yellow' : 'cyan');
       sfx.play('pop', e.perfect ? 1 : 0.7); if (e.perfect) { sfx.notes(2, 0.25); buzz(15); view.flames(R.s, R.x); }
       break;
+    case 'lip': sfx.swish(0.6); break;
+    case 'turn': sfx.play('land3', 0.45, 1.3); view.burst(R.x, R.y, z, 14, 4); break;
     case 'nopop': popup('KEIN ABSPRUNG!', 'yellow'); break;
     case 'early': popup('ZU FRÜH!', 'yellow'); break;
     case 'ollie': sfx.play('pop', 0.6, 1.08); break;
@@ -170,6 +177,7 @@ function handle(e) {
       game.slowT = 0;
       sfx.land(clamp(e.airT / 2.5, 0, 1));
       buzz(20);
+      if (e.height >= 3) { popup((e.height >= 6 ? 'RIESIG! ' : '') + e.height.toFixed(1).replace('.', ',') + ' M HOCH', e.height >= 6 ? 'pink' : 'cyan'); if (e.height >= 6) game.cheer = 1; }
       if (e.total) {
         e.items.forEach((i, n) => popup(i.name.toUpperCase() + '  +' + fmt(i.pts), n % 2 ? 'cyan' : 'yellow'));
         if (e.mult > 1) popup('COMBO ×' + e.mult.toFixed(1), 'lime');
@@ -179,6 +187,7 @@ function handle(e) {
         if (e.items.some((i) => i.name.endsWith('flip'))) { store.flips++; save(); }
         game.cheer = 1;
         sfx.notes(clamp(e.items.length + (e.perfect ? 2 : 1), 2, 5));
+        if (e.total >= 6000) view.flames(R.s, R.x);
         if (e.total >= 2500) sfx.play('cheer', 0.45);
       }
       break;
@@ -202,7 +211,7 @@ function handle(e) {
 function step() {
   const me = player();
   if (game.state === 'menu' || game.state === 'over' || game.autopilot) botInput(me, input);
-  if (me.done && game.state === 'play') { input.x = 0; input.y = 0; input.grab = null; input.jump = false; input.hold = false; }
+  if (me.done && game.state === 'play') { input.x = 0; input.y = 0; input.grab = null; input.jump = false; input.hold = false; input.turn = false; }
   stepRider(me, input, DT, events);
   for (let i = 1; i < riders.length && !race; i++) {
     botInput(riders[i], botIn[i - 1]);
@@ -260,6 +269,11 @@ function startGame() {
     $('hint').classList.remove('hidden');
     setTimeout(() => $('hint').classList.add('hidden'), 9000);
     store.seenHint2 = true; save();
+  } else if (PIPE.swing && !store.seenPipe) {
+    $('hint').innerHTML = 'Stick zur Seite = <b>die Wand hochfahren</b>, danach pendelst du von allein<br><b>SPRUNG halten</b> und an der Kante <b>loslassen</b> = höher fliegen';
+    $('hint').classList.remove('hidden');
+    setTimeout(() => $('hint').classList.add('hidden'), 9000);
+    store.seenPipe = true; save();
   }
 }
 function renderScores(target, limit, highlight) {
@@ -303,7 +317,7 @@ function endGame() {
   $('over-badge').classList.toggle('hidden', !record);
   $('over-badge').textContent = newMedal ? '🏅 NEUE MEDAILLE!' : '🏆 NEUER REKORD!';
   $('over-medals').innerHTML = MEDALS.map(([icon, v]) => '<span class="medal' + (score >= v ? ' got' : '') + '">' + icon + ' ' + fmt(v) + '</span>').join('');
-  $('over-stats').innerHTML = [['Sprünge', S.jumps], ['Beste Combo', fmt(S.bestCombo)], ['Perfect Pops', S.pops], ['Perfekte Landungen', S.perfect], ['Längste Luft', S.maxAir.toFixed(1) + ' s'], ['Stürze', S.crashes]]
+  $('over-stats').innerHTML = [['Sprünge', S.jumps], ['Beste Combo', fmt(S.bestCombo)], ['Perfect Pops', S.pops], ['Perfekte Landungen', S.perfect], S.maxHeight ? ['Höchster Wandsprung', S.maxHeight.toFixed(1).replace('.', ',') + ' m'] : ['Längste Luft', S.maxAir.toFixed(1) + ' s'], ['Stürze', S.crashes]]
     .map(([k, v]) => '<span>' + k + ' <b>' + v + '</b></span>').join('');
   if (race) { race.mine = score; showNetResult(); } else showResult(rank, me);
   renderScores($('over-table'), 5, id);
@@ -560,6 +574,10 @@ const zoneR = $('zone-r');
 zoneR.addEventListener('pointerdown', (e) => {
   if (game.state !== 'play') return;
   e.preventDefault(); sfx.init(); $('hint').classList.add('hidden');
+  if ($('controls').classList.contains('switch')) {
+    const r = $('btn-turn').getBoundingClientRect();
+    if (Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) < r.width * 0.62) { input.turn = true; return; }
+  }
   try { zoneR.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   fingers.set(e.pointerId, hit(e.clientX, e.clientY)); applyPad();
   if (fingers.get(e.pointerId) === 'jump') tapFlip(e.clientX, e.clientY);
@@ -614,7 +632,7 @@ function keyAxes() {
 function releaseAll() {
   keys.clear(); grabKeys = [];
   fingers.clear(); setHold(false); setGrab(null);
-  input.x = 0; input.y = 0; input.jump = false; input.flip = 0;
+  input.x = 0; input.y = 0; input.jump = false; input.flip = 0; input.turn = false;
   if (player()) { player().held = false; player().charge = 0; }      // Pause darf keinen Sprung auslösen
   if (stickL.id !== null) release(stickL, onLeft);
 }
@@ -627,6 +645,7 @@ window.addEventListener('keydown', (e) => {
   if (k.startsWith('arrow') || k === ' ') e.preventDefault();
   if (e.repeat) return;
   if (k === ' ') { if (player().mode === 'air') { input.flip = 1; sfx.swish(0.5); } setHold(true); return; }
+  if (k === 'r') { input.turn = true; return; }
   if (GRAB_MAP[k]) { grabKeys.push(k); setGrab(GRAB_MAP[k]); return; }
   keys.add(k); keyAxes();
 });
@@ -659,7 +678,7 @@ function frame(now) {
   // Zeitlupe bei großen Tricks (nur allein, online müssen alle Uhren gleich laufen)
   if (game.state === 'play' && !race) {
     game.slowReady -= dt; game.slowT -= dt;
-    if (me.mode === 'air' && game.slowReady <= 0 && me.vy < 2 && me.vy > -3 && me.airT + hud.airLeft > 1.6 && hud.airLeft > 0.6 && (Math.abs(me.flip) > 2.2 || Math.abs(me.spin) > 7)) { game.slowT = 0.75; game.slowReady = 10; }
+    if (me.mode === 'air' && game.slowReady <= 0 && me.vy < 2 && me.vy > -3 && me.airT + hud.airLeft > 1.6 && (!me.pipe || me.peak > 5.5) && hud.airLeft > 0.6 && (Math.abs(me.flip) > 2.2 || Math.abs(me.spin) > 7)) { game.slowT = 0.75; game.slowReady = 10; }
   } else game.slowT = 0;
   const slowing = game.slowT > 0 && me.mode === 'air';
   game.slow += ((slowing ? 0.34 : 1) - game.slow) * Math.min(1, dt * 11);
