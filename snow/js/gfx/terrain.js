@@ -1,11 +1,11 @@
 // Schneegelände mit eigenem Shader: Pistenrillen, Glitzern, Markierungen,
 // gebackene Baumschatten und echte Spuren der Fahrer.
 import * as THREE from '../../vendor/three.min.js';
-import { KICKERS, WAVES, HALF_WIDTH, FINISH, END, START, groundHeight } from '../track.js';
+import { KICKERS, WAVES, PIPE, LIP, LIP_ANGLE, HALF_WIDTH, FINISH, END, START, groundHeight, wallHeight, wallX, arcX } from '../track.js';
 import { fbm, smooth } from './noise.js';
 import { canvas, texture } from './textures.js';
 import { SUN_DIR } from './sky.js';
-import { NIGHT, FLOOD_GLSL, kickerNeon } from './light.js';
+import { NIGHT, FLOOD_GLSL, kickerNeon, NEON } from './light.js';
 
 // Sichtbare Höhe: auf der Piste exakt die Physik, außen Schneewehen und Geländekanten
 export function visHeight(x, s) {
@@ -125,11 +125,11 @@ function snowMaterial(tracks, shade, tex) {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vW;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 aPipe; varying vec3 vW, vPipe;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPipe = aPipe; vW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vW;
+        varying vec3 vW, vPipe;
         uniform sampler2D uSnow, uPowder, uTracks, uShade;
         uniform vec4 uKick[4]; uniform float uKick2[4]; uniform vec3 uKick3[4]; uniform vec3 uSunV;
         float gShade, gFlood; vec3 gGlow;
@@ -138,7 +138,7 @@ function snowMaterial(tracks, shade, tex) {
         float line(float d, float w){ float f = fwidth(d) + 1e-4; return 1.0 - smoothstep(w - f, w + f, abs(d)); }
         vec2 trackUV(vec2 xs){ return vec2((xs.x + 20.0) / 40.0, (xs.y - (${MAP.s0.toFixed(1)})) / ${(MAP.s1 - MAP.s0).toFixed(1)}); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec2 xs = vec2(vW.x, -vW.z);
+        vec2 xs = vec2(vPipe.x, -vW.z);                    // quer über die Fläche gemessen, damit steile Wände nicht verzerren
         float camD = length(vViewPosition);
         float edge = abs(vW.x) + sin(xs.y * 0.21) * 0.35 + sin(xs.y * 0.83) * 0.16;
         float inRun = 1.0 - smoothstep(${(HALF_WIDTH - 0.1).toFixed(1)}, ${(HALF_WIDTH + 0.8).toFixed(1)}, edge);
@@ -146,11 +146,11 @@ function snowMaterial(tracks, shade, tex) {
         vec3 s1 = texture2D(uSnow, xs * 0.40).xyz, s2 = texture2D(uPowder, xs * 0.17).xyz, s3 = texture2D(uSnow, xs.yx * 0.057).xyz;
         float det = mix(s2.z, s1.z, inRun) - 0.5, big = s3.z - 0.5;
         diffuseColor.rgb = vec3(0.90, 0.915, 0.94) * (1.0 + det * mix(0.30, 0.16, inRun) + big * 0.10);
-        float inTrack = step(abs(vW.x), 19.9);
+        float inTrack = step(abs(vPipe.x), 19.9);
         float tr = texture2D(uTracks, trackUV(xs)).r * inTrack;
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.80, 0.86, 0.95), tr);
         // Park-Markierungen (Farbe im Schnee)
-        gFlood = flood(xs); gGlow = vec3(0.0);
+        gFlood = flood(vec2(vW.x, xs.y)); gGlow = vec3(0.0);
         float wob = det * 0.10;
         for (int i = 0; i < 4; i++) {
           vec4 k = uKick[i];
@@ -166,6 +166,17 @@ function snowMaterial(tracks, shade, tex) {
           float rim = max(dx - k.z, 0.0);
           float side = exp(-abs(dx - k.z + 0.1) * 2.6) * smoothstep(-k.w - 1.0, -k.w + 1.0, ds) * step(ds, 0.1);
           gGlow += uKick3[i] * (max(blue, dash * 0.7) * 1.9 + exp(-abs(ds) * 1.5 - rim * 2.0) * 0.30 + side * 0.22);` : ''}
+        }
+        if (vPipe.z > 0.01) {
+          // Halfpipe: blau gefärbte Kante, glatt gefräste und leicht eisige Wand
+          float d = vPipe.y + wob, k = vPipe.z;
+          float icy = smoothstep(-8.0, -2.0, vPipe.y) * step(vPipe.y, 0.05) * k;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.94, 1.03), icy);
+          float cope = line(d + 0.30, 0.17), low = line(d + 2.1, 0.045) * step(0.25, fract(xs.y * 0.25));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.15, 0.62), max(cope, low * 0.7) * k * 0.9);${NIGHT ? `
+          vec3 neon = vW.x > 0.0 ? vec3(${NEON[1].join()}) : vec3(${NEON[0].join()});
+          float beat = 0.75 + 0.25 * sin(xs.y * 0.35);
+          gGlow += neon * k * beat * (cope * 1.5 + exp(-abs(d) * 0.95) * 0.34);` : ''}
         }
         float fin = line(vW.z + ${FINISH.toFixed(1)}, 0.7) * inRun;
         float chk = step(0.5, fract((floor(xs.x * 1.6) + floor(xs.y * 1.6)) * 0.5));
@@ -218,10 +229,24 @@ export function buildTerrain(scene, tracks, shade, tex) {
     ss.add(k.s); ss.add(k.s + 0.03);
     for (const d of [k.w / 2, k.w / 2 + 0.4, k.w / 2 + 0.8, k.w / 2 + 1.2]) { xs.add(k.x + d); xs.add(k.x - d); }
   }
+  // Halfpipe-Wände: feine Spalten entlang des Bogens
+  const lips = [LIP, LIP + 0.05];
+  if (PIPE.runs.length) {
+    for (const x of [...xs]) if (Math.abs(x) > PIPE.flat - 0.1 && Math.abs(x) < LIP + 0.3) xs.delete(x);
+    for (let i = 0; i <= 13; i++) { const x = wallX(LIP_ANGLE * i / 13); xs.add(x); xs.add(-x); }
+    for (const x of [...lips, LIP + 0.6]) { xs.add(x); xs.add(-x); }
+    for (const p of PIPE.runs) for (const e of [p.s0, p.s1 - 14]) for (let s = e; s <= e + 14; s += 0.7) ss.add(Math.round(s * 100) / 100);
+  }
   const X = [...xs].sort((a, b) => a - b), S = [...ss].sort((a, b) => a - b);
   const nx = X.length, ns = S.length;
   const pos = new Float32Array(nx * ns * 3);
   for (let j = 0; j < ns; j++) for (let i = 0; i < nx; i++) pos.set([X[i], visHeight(X[i], S[j]), -S[j]], (j * nx + i) * 3);
+  const pipe = new Float32Array(nx * ns * 3);
+  for (let j = 0; j < ns; j++) {
+    const h = wallHeight(S[j]), k = Math.min(1, h / 2.5), edge = arcX(LIP, S[j]);
+    for (let i = 0; i < nx; i++) { const u = arcX(X[i], S[j]); pipe.set([u, Math.abs(u) - edge, k], (j * nx + i) * 3); }
+  }
+  const pipeA = new THREE.BufferAttribute(pipe, 3);
   const posA = new THREE.BufferAttribute(pos, 3);
   const full = new THREE.BufferGeometry();
   full.setAttribute('position', posA);
@@ -237,7 +262,7 @@ export function buildTerrain(scene, tracks, shade, tex) {
   const norA = full.getAttribute('normal');
   const material = snowMaterial(tracks, shade, tex);
   const perRow = (nx - 1) * 6;
-  const keepX = X.map((x, i) => i).filter((i) => i === 0 || i === nx - 1 || i % 4 === 0);
+  const keepX = X.map((x, i) => i).filter((i) => i === 0 || i === nx - 1 || i % 4 === 0 || lips.includes(Math.abs(X[i])) || Math.abs(X[i]) === PIPE.flat);
   const chunks = [];
   for (let j = 0; j < ns - 1;) {
     let j1 = j + 1;
@@ -256,7 +281,7 @@ export function buildTerrain(scene, tracks, shade, tex) {
     const sphere = new THREE.Sphere(new THREE.Vector3(0, groundHeight(0, mid) - 10, -mid), 110);
     const make = (index) => {
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', posA); g.setAttribute('normal', norA);
+      g.setAttribute('position', posA); g.setAttribute('normal', norA); g.setAttribute('aPipe', pipeA);
       g.setIndex(index); g.boundingSphere = sphere;
       const mesh = new THREE.Mesh(g, material);
       mesh.receiveShadow = true;

@@ -136,9 +136,9 @@ export function createFx(scene) {
 
   const fx = {
     trail: (color) => new Trail(scene, color),
-    ring(x, y, z, size, tilt) {
+    ring(x, y, z, size, tilt, bank = 0) {
       const m = rings[ringI++ % rings.length];
-      m.position.set(x, y + 0.12, z); m.rotation.x = -tilt; m.userData.t = 0; m.userData.size = size; m.visible = true;
+      m.position.set(x - Math.sin(bank) * 0.12, y + 0.12 * Math.cos(bank), z); m.rotation.order = 'ZXY'; m.rotation.x = -tilt; m.rotation.z = bank; m.userData.t = 0; m.userData.size = size; m.visible = true;
     },
     // Blitzlicht im Publikum
     blitz(x, y, z) { glow.spawn(x, y, z, { color: [7, 7.4, 8], life: 0.16, vx: 0, vy: 0, vz: 0, s0: 2.6, s1: 0.4, a: 1, g: 0, drag: 0 }); },
@@ -174,11 +174,11 @@ export function createFx(scene) {
       }
     },
     // Schneefahne hinter der Kante
-    spray(x, y, z, side, power, vx, vz) {
+    spray(x, y, z, side, power, vx, vz, vy = 0) {
       const n = 1 + Math.round(power * 3);
       for (let k = 0; k < n; k++) {
-        powder.spawn(x + rnd(0.4), y + 0.05, z + rnd(0.5), { color: [0.93 * SNOW, 0.96 * SNOW, SNOW], life: 0.35 + Math.random() * 0.45, vx: vx * 0.6 + side * power * 3 + rnd(1.2), vy: 0.4 + Math.random() * power * 2.4, vz: vz * 0.6 + rnd(1.2), s0: 0.14, s1: 0.45 + power * 0.8, a: 0.16 + power * 0.26, g: 3.5, drag: 1.6 });
-        if (power > 0.3) grains.spawn(x + rnd(0.3), y + 0.05, z + rnd(0.3), { color: [SNOW, SNOW, SNOW], life: 0.3 + Math.random() * 0.3, vx: vx * 0.7 + side * power * 5 + rnd(2), vy: 1 + Math.random() * 3, vz: vz * 0.7 + rnd(2), s0: 0.07, s1: 0.03, a: 0.95, g: 10, drag: 0.5 });
+        powder.spawn(x + rnd(0.4), y + 0.05, z + rnd(0.5), { color: [0.93 * SNOW, 0.96 * SNOW, SNOW], life: 0.35 + Math.random() * 0.45, vx: vx * 0.6 + side * power * 3 + rnd(1.2), vy: vy * 0.6 + 0.4 + Math.random() * power * 2.4, vz: vz * 0.6 + rnd(1.2), s0: 0.14, s1: 0.45 + power * 0.8, a: 0.16 + power * 0.26, g: 3.5, drag: 1.6 });
+        if (power > 0.3) grains.spawn(x + rnd(0.3), y + 0.05, z + rnd(0.3), { color: [SNOW, SNOW, SNOW], life: 0.3 + Math.random() * 0.3, vx: vx * 0.7 + side * power * 5 + rnd(2), vy: vy * 0.7 + 1 + Math.random() * 3, vz: vz * 0.7 + rnd(2), s0: 0.07, s1: 0.03, a: 0.95, g: 10, drag: 0.5 });
       }
     },
     spark(x, y, z, vz) {

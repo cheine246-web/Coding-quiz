@@ -6,6 +6,8 @@
 // Kicker: s = Absprungkante, h = Höhe der Kante, len = Anfahrt, table = Plateau, land = Landehang
 // Rails: von s0 bis s1, Oberkante `up` Meter über dem Schnee, `arc` = zusätzlicher Bogen in der Mitte
 // Wellen: Bodenwellen von s0 bis s1, Höhe h, Abstand len
+// pipe: Halfpipe-Wände links und rechts. flat = halbe Breite des flachen Bodens, r = Breite einer Wand,
+//       runs = Abschnitte mit Wandhöhe h. swing = der Fahrer pendelt von allein von Wand zu Wand.
 export const LEVELS = {
   park: {
     id: 'park', name: 'GIPFEL PARK', sub: 'Tag · 8 Kicker', night: false, slope: 0.24, finish: 1100, medals: [15000, 30000, 50000],
@@ -26,6 +28,7 @@ export const LEVELS = {
       { x: -5, s0: 870, s1: 900, up: 0.7 },
     ],
     waves: [],
+    pipe: { flat: 9.8, r: 5.2, runs: [{ s0: 366, s1: 466, h: 3.8 }, { s0: 646, s1: 768, h: 4.4 }, { s0: 838, s1: 934, h: 4.4 }] },
   },
   night: {
     id: 'night', name: 'NORDLICHT', sub: 'Nacht · Mega-Kicker', night: true, slope: 0.25, finish: 1270, medals: [20000, 42000, 70000],
@@ -47,6 +50,16 @@ export const LEVELS = {
       { x: 3,  s0: 890, s1: 935, up: 0.6, arc: 1.5 },
     ],
     waves: [{ s0: 144, s1: 208, h: 0.8, len: 16 }, { s0: 690, s1: 754, h: 1.0, len: 16 }],
+    pipe: { flat: 9.8, r: 5.2, runs: [{ s0: 320, s1: 416, h: 4.0 }, { s0: 574, s1: 684, h: 4.4 }, { s0: 868, s1: 976, h: 4.8 }] },
+  },
+  pipe: {
+    id: 'pipe', name: 'SUPERPIPE', sub: 'Nacht · 3 Halfpipes', night: true, slope: 0.28, finish: 1130, medals: [30000, 70000, 125000],
+    kickers: [
+      { s: 378,  x: 0, w: 14, h: 3.4, len: 15, table: 11, land: 24 },
+      { s: 752,  x: 0, w: 14, h: 4.2, len: 17, table: 14, land: 28 },
+    ],
+    rails: [], waves: [],
+    pipe: { flat: 5.4, r: 6.0, swing: true, runs: [{ s0: 34, s1: 344, h: 5.0 }, { s0: 432, s1: 716, h: 5.7 }, { s0: 812, s1: 1106, h: 6.4 }] },
   },
 };
 
@@ -66,6 +79,10 @@ export const KICKERS = LEVEL.kickers;
 export const RAILS = LEVEL.rails;
 export const WAVES = LEVEL.waves;
 
+export const PIPE = LEVEL.pipe;
+const LIP_A = 83 * Math.PI / 180;       // so steil endet die Wand
+export const LIP = PIPE.flat + PIPE.r * Math.sin(LIP_A);        // Abstand der Wandkante von der Mitte
+
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 function kickerProfile(k, s) {
@@ -76,6 +93,42 @@ function kickerProfile(k, s) {
   if (d <= k.table) return top;
   const u = (d - k.table) / k.land;
   return u >= 1 ? 0 : top * (0.5 + 0.5 * Math.cos(Math.PI * u));
+}
+
+// ---------- Halfpipe ----------
+const soft = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
+// Abschnitt an dieser Stelle; Wände wachsen am Anfang und Ende auf 14 m heraus
+export const pipeRun = (s) => PIPE.runs.find((p) => s > p.s0 && s < p.s1) || null;
+export function wallHeight(s) {
+  const p = pipeRun(s);
+  return p ? p.h * soft((s - p.s0) / 14) * soft((p.s1 - s) / 14) : 0;
+}
+// Winkel im Wandbogen (0 = Boden, LIP_A = Kante) und Neigung der Fläche an der Stelle x, bei Wandhöhe h
+export const wallAngle = (x) => Math.asin(clamp01((Math.abs(x) - PIPE.flat) / PIPE.r / Math.sin(LIP_A)) * Math.sin(LIP_A));
+const stretch = (h) => h / (PIPE.r * (1 - Math.cos(LIP_A)));
+export const wallTilt = (x, h) => { const a = wallAngle(x); return Math.atan2(stretch(h) * Math.sin(a), Math.cos(a)); };
+// Meter Wandfläche pro Radiant Bogen
+export const wallStep = (a, h) => { const e = stretch(h); return PIPE.r * Math.sqrt(Math.cos(a) ** 2 + (e * Math.sin(a)) ** 2); };
+export const wallX = (a) => (a >= LIP_A ? LIP : PIPE.flat + PIPE.r * Math.sin(a));
+export const LIP_ANGLE = LIP_A;
+function wallProfile(x, h) {
+  const ax = Math.abs(x);
+  if (h <= 0 || ax <= PIPE.flat) return 0;
+  if (ax < LIP) return stretch(h) * PIPE.r * (1 - Math.cos(wallAngle(x)));
+  return h * (1 - soft((ax - HALF_WIDTH - 3.4) / 11));            // ebener Rand für die Zuschauer, dahinter abfallend
+}
+// Abgewickelte Querkoordinate: auf der Wand zählt der Weg über die Fläche (für Texturen und Spuren)
+export function arcX(x, s) {
+  const h = wallHeight(s), ax = Math.abs(x);
+  if (h <= 0 || ax <= PIPE.flat) return x;
+  const a = wallAngle(x), e = stretch(h), arc = PIPE.r * (a + (e - 1) * (a / 2 - Math.sin(2 * a) / 4)), flat = PIPE.r * Math.sin(a);
+  return Math.sign(x) * (PIPE.flat + flat + (arc - flat) * clamp01(h / 2) + Math.max(0, ax - LIP));
+}
+// Wie weit außen man hier fahren kann (vor einer Pipe läuft die Piste auf deren Breite zusammen)
+export function sideLimit(s) {
+  let w = HALF_WIDTH;
+  if (LIP < HALF_WIDTH) for (const p of PIPE.runs) if (s > p.s0 - 36 && s < p.s1 + 8) w = Math.min(w, HALF_WIDTH + (LIP - 0.4 - HALF_WIDTH) * Math.min(soft((s - p.s0 + 36) / 36), soft((p.s1 + 8 - s) / 14)));
+  return w;
 }
 
 export function baseHeight(s) {
@@ -96,7 +149,7 @@ export function groundHeight(x, s) {
   }
   const out = Math.abs(x) - HALF_WIDTH;
   const bank = out > 0 ? Math.min(6, out * out * 0.14) : 0;
-  return baseHeight(s) + f + bank;
+  return baseHeight(s) + f + bank + wallProfile(x, wallHeight(s));
 }
 
 export function railHeight(r, s) {

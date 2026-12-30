@@ -10,7 +10,9 @@ Gemacht für Handys im Querformat; hochkant erscheint ein Hinweis zum Drehen.
 - In der Luft: Stick ← → drehen; großer Knopf oder Stick kurz ↓ = Backflip, Stick kurz ↑ = Frontflip (dreht von allein zu Ende)
 - Grab-Knöpfe halten: Method, Tail, Melon, Indy, vor der Landung loslassen
 - Tastatur: Pfeile/WASD, Leertaste halten und loslassen (in der Luft: Backflip), I J K L, P
-- Zwei Maps: „Gipfel Park“ (Tag) und „Nordlicht“ (Nacht, Flutlicht, Mega-Kicker), wählbar im Menü oder mit `?map=park` / `?map=night`
+- Verdreht? Stick in die Gegenrichtung dreht in der Luft zurück; am Boden dreht der Knopf ZURÜCKDREHEN (Taste R) aus der Rückwärtsfahrt nach vorn
+- Halfpipe: schräg die Wand hochfahren, an der blauen Kante springen, wieder in der Wand landen. Höhe gibt Punkte.
+- Drei Maps: „Gipfel Park“ (Tag), „Nordlicht“ (Nacht, Mega-Kicker), beide mit Seitenwänden, und „Superpipe“ (Nacht, drei Halfpipes), wählbar im Menü oder mit `?map=park` / `night` / `pipe`
 - 3 Geister-Bots, Highscores und Medaillen je Map im `localStorage`
 - Mehrspieler: bis zu 4 Handys live, Raumcode oder Einladungslink
 
@@ -18,7 +20,7 @@ Gemacht für Handys im Querformat; hochkant erscheint ein Hinweis zum Drehen.
 
 | Datei | Inhalt |
 |---|---|
-| `js/track.js` | Die Maps: Gefälle, Kicker, Rails, Wellen (nur Zahlen, leicht zu ändern) |
+| `js/track.js` | Die Maps: Gefälle, Kicker, Rails, Wellen, Halfpipe-Wände (nur Zahlen, leicht zu ändern) |
 | `js/sim.js` | Physik, Tricks, Punkte, Bots – ohne Grafik, in Node testbar |
 | `js/render.js` | Szene, Kamera, Qualitätsstufen |
 | `js/gfx/` | Himmel und Berge, Schnee-Shader, Wald und Park, Fahrer, Effekte, Nachbearbeitung |

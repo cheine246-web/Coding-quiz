@@ -2,7 +2,7 @@
 // 3D-Darstellung. Welt: x = quer, y = Höhe, z = -s (bergab nach vorn).
 // =====================================================================
 import * as THREE from '../vendor/three.min.js';
-import { FINISH, HALF_WIDTH, KICKERS, SLOPE, groundHeight } from './track.js';
+import { FINISH, HALF_WIDTH, KICKERS, PIPE, LIP, SLOPE, groundHeight, wallHeight, wallTilt, pipeRun, arcX } from './track.js';
 import { NIGHT } from './gfx/light.js';
 import { SUN_DIR, SUN_COLOR, SUN_POWER, HAZE } from './gfx/sky.js';
 import { loadWorld } from './gfx/world.js';
@@ -62,7 +62,7 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
   let models = [], last = [], trails = [];
   const focal = V(0.5, 0.4, 0.2), tA = V(), tB = V();
   const cam = V(0, 6, 14), look = V(), tmp = V();
-  let W = 2, H = 1, fovBase = 60, dist = 1, shake = 0, roll = 0, flash = 0, cineT = 0, focusNow = 0, linesNow = 0;
+  let W = 2, H = 1, fovBase = 60, dist = 1, shake = 0, roll = 0, flash = 0, cineT = 0, focusNow = 0, linesNow = 0, inPipe = 0;
   let slow = 0, frames = 0, clock = 0;
 
   function apply() {
@@ -113,8 +113,9 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
       apply();
     },
     burst(x, y, z, n, speed) { fx.burst(x, y, z, n, speed); },
-    ring(x, y, z, size) { fx.ring(x, y, z, size, Math.atan(SLOPE)); },
+    ring(x, y, z, size) { fx.ring(x, y, z, size, Math.atan(SLOPE), Math.sign(x) * wallTilt(x, wallHeight(-z))); },
     flames(s, x) {
+      if (Math.abs(x) > LIP - 0.5 && wallHeight(s) > 1) { for (const d of [-3, 3]) { const fx0 = Math.sign(x) * (LIP + 0.7); fx.flame(fx0, groundHeight(fx0, s + d + 3), -(s + d + 3)); } return; }
       const k = KICKERS.find((q) => Math.abs(q.s - s) < 6 && Math.abs(q.x - x) < q.w / 2 + 1);
       if (k) for (const d of [-1, 1]) { const fx0 = k.x + d * (k.w / 2 + 1.5), fs = k.s + 3; fx.flame(fx0, groundHeight(fx0, fs), -fs); }
     },
@@ -141,7 +142,7 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
           const near = Math.abs(R.s - riders[0].s) < 90;
           if (R.mode === 'ground' && moved < 4 && near) {
             const carve = Math.abs(R.lean) + (R.brake ? 1.1 : 0);
-            tracks.stamp(l.x, l.s, R.x, R.s, 0.2 + carve * 0.22, (R.isPlayer ? 0.62 : 0.4) + Math.min(0.35, carve * 0.3));
+            tracks.stamp(arcX(l.x, l.s), l.s, arcX(R.x, R.s), R.s, 0.2 + carve * 0.22, (R.isPlayer ? 0.62 : 0.4) + Math.min(0.35, carve * 0.3));
           }
           l.x = R.x; l.s = R.s;
         }
@@ -150,7 +151,7 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
           const power = clamp(Math.abs(R.lean) * 0.9 + (R.brake ? 0.9 : 0) + (R.v - 16) * 0.012, 0, 1);
           if (power > 0.12 || Math.random() < 0.25) {
             const vx = Math.sin(R.psi) * R.v, vz = -Math.cos(R.psi) * R.v;
-            fx.spray(R.x, R.y, -R.s + 0.5, -Math.sign(R.lean || 0.001), R.isPlayer ? power : power * 0.6, vx * 0.55, vz * 0.55);
+            const st = m.lean || 0; fx.spray(R.x, R.y, -R.s + 0.5, -Math.sign(R.lean || 0.001), R.isPlayer ? power : power * 0.6, vx * 0.55 * Math.cos(st), vz * 0.55, vx * 0.55 * Math.sin(st));
           }
         }
         // Leuchtband: bei Schub am Boden, bei Drehungen in der Luft
@@ -180,22 +181,28 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
         const dx = R.x - cam.x, dz = -R.s - cam.z, dl = Math.hypot(dx, dz) || 1;       // seitlich versetzt, quer zur Blickrichtung
         look.lerp(tmp.set(R.x + dz / dl * side, R.y + (cine === 'menu' ? 0.98 : 0.9), -R.s - dx / dl * side), Math.min(1, dt * 7));
       } else {
-        const back = (4.05 + Math.min(air, 6) * 0.3) * dist;
+        // Halfpipe: die Kamera fährt in der Mitte mit und schaut zur Wand, so sieht man Kante und Sprunghöhe
+        const wallNow = wallHeight(R.s), sd = Math.sign(R.x), lift = clamp((Math.abs(R.x) - PIPE.flat + 2) / 4, 0, 1) * clamp(wallNow / 2.5, 0, 1);
+        const pipeAir = R.mode === 'air' && lift > 0.5 ? Math.max(0, R.y - groundHeight(sd * (LIP + 0.1), R.s)) : 0;
+        inPipe = lerp(inPipe, PIPE.swing ? clamp(wallNow / 2.5, 0, 1) * Math.max(0.35, lift) : lift, Math.min(1, dt * 3.5));
+        const back = (4.05 + (inPipe > 0.4 ? Math.min(pipeAir, 8) * 0.10 : Math.min(air, 6) * 0.2) + inPipe * 0.75) * dist;
         const cz = -R.s + back;
         const cy = Math.max(g + 1.82 + air * 0.76, groundHeight(R.x * 0.88, R.s - back) + 1.5);
-        cam.x = lerp(cam.x, R.x * 0.9, Math.min(1, dt * 5));
-        cam.y = lerp(cam.y, cy, Math.min(1, dt * 9));
+        const floor = groundHeight(0, R.s), pipeY = floor + (R.y - floor) * 0.86 + 1.5;
+        cam.x = lerp(cam.x, R.x * lerp(0.9, 0.70, inPipe), Math.min(1, dt * lerp(5, 4.5, inPipe)));
+        cam.y = lerp(cam.y, Math.max(lerp(cy, pipeY, inPipe), groundHeight(cam.x, -cam.z) + 1.0), Math.min(1, dt * 9));
         cam.z = lerp(cam.z, cz, Math.min(1, dt * 16));
         look.x = lerp(look.x, R.x + Math.sin(R.psi) * 2, Math.min(1, dt * 8));
-        look.y = lerp(look.y, g + 0.45 + air * 0.86, Math.min(1, dt * 9));
-        look.z = -R.s - 5;
+        look.y = lerp(look.y, lerp(g + 0.45 + air * 0.86, R.y + 0.2, inPipe), Math.min(1, dt * 9));
+        look.x = lerp(look.x, R.x, inPipe * Math.min(1, dt * 6));
+        look.z = -R.s - lerp(5, 3.2, inPipe);
       }
       camera.position.copy(cam);
       if (shake > 0.01) { camera.position.x += (Math.random() - 0.5) * shake * 0.35; camera.position.y += (Math.random() - 0.5) * shake * 0.35; }
       shake *= Math.max(0, 1 - dt * 6);
       flash = Math.max(0, flash - dt * 0.8);
       camera.lookAt(look);
-      roll = lerp(roll, cine ? 0 : -R.lean * 0.045, Math.min(1, dt * 5));
+      roll = lerp(roll, cine ? 0 : -R.lean * 0.045 + inPipe * Math.sign(R.x) * clamp(Math.abs(R.x) - PIPE.flat, 0, 4) * 0.028, Math.min(1, dt * 5));
       camera.rotateZ(roll);
       if (this.debug) { camera.position.set(R.x + this.debug[0], R.y + this.debug[1], -R.s + this.debug[2]); camera.lookAt(R.x, R.y + 0.9, -R.s); }
       const fov = fovBase + (cine ? -8 : clamp((R.v - 14) * 0.9, 0, 15));
@@ -205,6 +212,11 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
       if (dt > 0 && Math.abs(R.s - FINISH) < 110 && Math.random() < dt * (NIGHT ? 9 : 5)) {
         const d = Math.random() < 0.5 ? -1 : 1, bs = FINISH - 52 + Math.random() * 78, bx = d * (HALF_WIDTH + 3 + Math.random() * 3);
         fx.blitz(bx, groundHeight(bx, bs) + 1.9, -bs);
+      }
+      const run = PIPE.swing && pipeRun(R.s);
+      if (dt > 0 && run && Math.random() < dt * (2 + (R.mode === 'air' ? 12 : 0) + cheer * 10)) {
+        const bs = R.s + 4 + Math.random() * 40, bx = (Math.random() < 0.5 ? -1 : 1) * (LIP + 1.8 + Math.random() * 2.4);
+        if (bs < run.s1 - 14 && bs > run.s0 + 16) fx.blitz(bx, groundHeight(bx, bs) + 1.6, -bs);
       }
       // Wo der Fahrer im Bild steht: dort bleibt es scharf
       camera.updateMatrixWorld();

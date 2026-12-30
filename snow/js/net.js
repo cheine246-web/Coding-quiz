@@ -4,12 +4,12 @@
 // dienst von PeerJS bringt die Geräte nur zusammen. Wer den Raum öffnet, ist
 // Gastgeber und reicht die Positionen an die anderen weiter.
 // =====================================================================
-import { RAILS } from './track.js';
+import { RAILS, groundHeight } from './track.js';
 
 const PREFIX = 'gipfelking-';
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';           // ohne I und O, die sehen aus wie 1 und 0
 export const MAX_PLAYERS = 4;
-const VERSION = 1, SILENT = 12000, DELAY = 0.14;
+const VERSION = 2, SILENT = 12000, DELAY = 0.14;
 const MODES = ['ground', 'air', 'rail', 'crash'];
 const GRAB = [null, 'indy', 'melon', 'tail', 'method'];
 
@@ -67,7 +67,8 @@ export class Remote {
     // bei der Landung springt die Drehung auf null zurück, das darf nicht überblendet werden
     const turn = (i) => (Math.abs(b[i] - a[i]) > 2.4 ? near[i] : mix(i) + (near[7] === 1 ? near[i + 9] * extra : 0));
     R.psi = mix(4); R.v = mix(5); R.vy = mix(6);
-    R.s = mix(1) + R.v * extra; R.x = mix(2); R.y = mix(3) + (extra ? (near[7] === 1 ? R.vy : -0.24 * R.v) * extra : 0);
+    R.s = mix(1) + R.v * Math.cos(R.psi) * extra; R.x = mix(2); R.y = mix(3) + (near[7] === 1 ? R.vy * extra : 0);
+    if (near[7] === 0) R.y = groundHeight(R.x, R.s);
     R.mode = MODES[Math.round(near[7])]; R.spin = turn(8); R.flip = turn(9);
     if (R.mode === 'rail') {
       R.rail = RAILS.find((r) => R.s > r.s0 - 3 && R.s < r.s1 + 3 && Math.abs(R.x - r.x) < 1.5) || null;

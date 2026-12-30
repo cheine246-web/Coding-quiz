@@ -1,7 +1,7 @@
 // =====================================================================
 // Spiellogik: Physik, Tricks, Punkte, Bots. Ohne Grafik (auch in Node testbar).
 // =====================================================================
-import { KICKERS, RAILS, HALF_WIDTH, FINISH, groundHeight, railHeight } from './track.js';
+import { KICKERS, RAILS, HALF_WIDTH, FINISH, SLOPE, PIPE, LIP, LIP_ANGLE, groundHeight, railHeight, pipeRun, wallHeight, wallAngle, wallTilt, wallStep, wallX, sideLimit } from './track.js';
 
 export const GRAV = 14;
 const DRAG = 0.0055;
@@ -25,8 +25,9 @@ const fmtT = (n) => (n === 2 ? 'Double ' : n === 3 ? 'Triple ' : n > 3 ? n + 'x 
 
 // hold = Sprungknopf gedrückt (Spieler): halten lädt auf, loslassen springt.
 // jump = sofort abspringen (nutzen die Bots direkt).
+// turn = am Boden zurück in die normale Fahrtrichtung drehen, wenn man rückwärts fährt.
 // flip = in der Luft einmal antippen: ganzer Salto (1 rückwärts, -1 vorwärts).
-export function newInput() { return { x: 0, y: 0, hold: false, jump: false, flip: 0, grab: null }; }
+export function newInput() { return { x: 0, y: 0, hold: false, jump: false, flip: 0, turn: false, grab: null }; }
 
 export function newRider(opts = {}) {
   return Object.assign({
@@ -36,7 +37,7 @@ export function newRider(opts = {}) {
     airT: 0, spin: 0, spinW: 0, flip: 0, flipW: 0,
     grabW: { indy: 0, melon: 0, tail: 0, method: 0 },
     grabT: { indy: 0, melon: 0, tail: 0, method: 0 },
-    armedX: false, armedY: false, dirY: 0, flipGoal: null, boost: 0,
+    armedX: false, armedY: false, dirY: 0, flipGoal: null, flipBack: false, boost: 0, pipe: null, peak: 0, lockX: 0,
     popT: 0, charge: 0, held: false, spent: false, tuck: false, lastLip: null, rail: null, railT: 0, railPts: 0, board: 0, brake: false,
     stance: 0, crashT: 0, groundT: 1, lean: 0,
     score: 0, streak: 0, done: false,
@@ -69,12 +70,32 @@ export function nextKicker(x, s) {
 
 export function predictAir(R) {
   let x = R.x, s = R.s, y = R.y, vy = R.vy;
-  const dt = 0.05, vx = R.v * Math.sin(R.psi), vs = R.v * Math.cos(R.psi);
+  const dt = 0.05, vx = R.pipe ? R.pipe.vx : R.v * Math.sin(R.psi), vs = R.pipe ? R.pipe.vs : R.v * Math.cos(R.psi);
   for (let t = dt; t < 5; t += dt) {
     vy -= GRAV * dt; x += vx * dt; s += vs * dt; y += vy * dt;
     if (y <= groundHeight(x, s)) return t;
   }
   return 5;
+}
+
+// Halfpipe: Zeit bis zur Wandkante, wenn der Schwung bis dorthin reicht (sonst null)
+export function nextLip(R) {
+  if (!pipeRun(R.s)) return null;
+  const dir = Math.sign(R.psi) || 1, dt = 0.04;
+  let u = R.x * dir, w = Math.abs(Math.sin(R.psi)) * R.v, s = R.s;
+  const vs = Math.cos(R.psi) * R.v;
+  if (w < 3) return null;
+  let a = u > PIPE.flat ? wallAngle(u) : 0;
+  for (let t = 0; t < 1.5; t += dt) {
+    s += vs * dt;
+    const h = wallHeight(s);
+    if (u < PIPE.flat) { u += w * dt; continue; }
+    w -= GRAV * Math.sin(wallTilt(wallX(a), h)) * dt;
+    if (w < 2.4) return null;
+    a += w * dt / wallStep(a, h);
+    if (a >= LIP_ANGLE) return h > 2.2 ? t : null;
+  }
+  return null;
 }
 
 // Sprungknopf auswerten: beim Loslassen wird daraus ein Absprung
@@ -91,15 +112,15 @@ function takeoff(R, vy) {
   if (R.held) R.spent = true;                 // erst wieder laden, wenn der Knopf losgelassen wurde
   R.held = false; R.charge = 0; R.tuck = false;
   R.mode = 'air'; R.vy = vy; R.airT = 0;
-  R.spin = 0; R.spinW = 0; R.flip = 0; R.flipW = 0;
-  R.armedX = false; R.armedY = false; R.dirY = null; R.flipGoal = null;
+  R.unturn = R.spin !== 0; R.spinW = 0; R.flip = 0; R.flipW = 0;       // R.spin bleibt: ein angefangenes Zurückdrehen läuft in der Luft weiter
+  R.armedX = false; R.armedY = false; R.dirY = null; R.flipGoal = null; R.flipBack = false; R.pipe = null; R.peak = 0;
   R.popT = 0; R.plan = null; R.rail = null;
   for (const k of GRAB_KEYS) R.grabT[k] = 0;
 }
 
 function crash(R, reason, ev) {
   R.mode = 'crash'; R.crashT = 0; R.held = false; R.charge = 0; R.spent = true; R.tuck = false; R.streak = 0; R.boost = 0; R.stats.crashes++;
-  R.v *= 0.35; R.vy = 0;
+  R.v *= 0.35; R.vy = 0; R.pipe = null;
   for (const k of GRAB_KEYS) R.grabW[k] = 0;
   ev.push({ type: 'crash', reason, R });
 }
@@ -120,15 +141,21 @@ function land(R, ev) {
   R.stance = (R.stance + half) % 2;          // ungerade Drehung = "switch" weiterfahren
   R.spin = 0; R.flip = 0; R.spinW = 0; R.flipW = 0;
   R.mode = 'ground'; R.groundT = 0;
+  const wall = wallHeight(R.s), pipeAir = R.pipe ? Math.max(0, R.peak) : 0;
+  if (wall > 0.3) landWall(R, wall);
+  R.pipe = null;
   R.vy = (groundHeight(R.x, R.s + 0.2) - R.y) / 0.2 * R.v;
   if (!perfect) R.v *= 0.9;
   if (airT > 0.6) { R.stats.jumps++; R.stats.maxAir = Math.max(R.stats.maxAir, airT); }
 
   let total = 0, mult = 1;
+  // Halfpipe: Höhe über der Kante gibt Punkte
+  const height = pipeAir > 0.8 ? Math.round(pipeAir * 10) / 10 : 0;
+  if (height) { R.stats.maxHeight = Math.max(R.stats.maxHeight || 0, height); if (!items.length) { total = Math.round(height * 5) * 10; R.score += total; } }
   if (items.length) {
     mult = comboMult(items.length);
     for (const it of items) total += it.pts;
-    total = total * mult + airT * 50;
+    total = total * mult + airT * 50 + height * 50;
     if (perfect) { total *= 1.25; R.streak++; R.stats.perfect++; }
     total = Math.round(total * streakMult(R) / 10) * 10;
     R.score += total;
@@ -137,7 +164,16 @@ function land(R, ev) {
     // sauber gelandeter Trick = kurzer Tempo-Schub
     if (perfect && total >= 600) R.boost = clamp(0.5 + total / 6000, 0.6, 1.5);
   }
-  ev.push({ type: 'land', items, total, mult, perfect, airT, boost: R.boost, R });
+  ev.push({ type: 'land', items, total, mult, perfect, airT, height, boost: R.boost, R });
+}
+
+// In der Wand gelandet: aus dem Fall wird Fahrt die Wand hinunter
+function landWall(R, wall) {
+  const sd = Math.sign(R.x) || 1, tilt = wallTilt(R.x, wall);
+  const vs = R.pipe ? R.pipe.vs : R.v * Math.cos(R.psi), vx = R.pipe ? R.pipe.vx : R.v * Math.sin(R.psi), fall = R.vy + SLOPE * vs;
+  let w = sd * (vx * sd * Math.cos(tilt) + fall * Math.sin(tilt));
+  if (R.pipe) { w = -sd * Math.max(6, Math.abs(w)); R.lockX = 0.7; }
+  R.v = clamp(Math.hypot(w, vs), 8, 30); R.psi = Math.atan2(w, vs);
 }
 
 function endRail(R, ev) {
@@ -153,13 +189,23 @@ function stepGround(R, I, dt, ev) {
   R.groundT += dt;
   const done = R.done;
   // Lenken (Carven)
-  const steer = done ? 0 : clamp(I.x, -1, 1);
-  if (Math.abs(steer) > 0.08) R.psi = clamp(R.psi + steer * 1.9 * dt, -0.75, 0.75);
-  else R.psi -= R.psi * Math.min(1, 1.1 * dt);
+  let steer = done ? 0 : clamp(I.x, -1, 1);
+  // Nach der Landung in der Wand lenkt der noch gehaltene Drehstick nicht gleich wieder zurück
+  R.lockX = Math.abs(steer) < 0.3 ? 0 : Math.max(0, R.lockX - dt);
+  if (R.lockX > 0 && steer * R.psi < 0) steer = 0;
+  // Zurückdrehen: aus Rückwärtsfahrt in die normale Richtung
+  if (I.turn && !done && R.stance === 1 && Math.abs(R.spin) < 0.01) { R.stance = 0; R.spin = Math.PI; ev.push({ type: 'turn', R }); }
+  I.turn = false;
+  if (R.spin) R.spin = Math.sign(R.spin) * Math.max(0, Math.abs(R.spin) - (2.5 + 7 * Math.sin(Math.min(1, Math.abs(R.spin) / Math.PI) * Math.PI)) * dt);
   R.lean += (steer - R.lean) * Math.min(1, dt * 8);
   R.brake = !done && I.y > 0.6;
   R.tuck = !done && I.y < -0.45;             // Stick nach vorn = Tempohocke: weniger Luftwiderstand
   if (!done) chargeJump(R, I, dt); else { R.held = false; R.charge = 0; }
+  const wall = wallHeight(R.s);
+  if (wall > 0.05 && !done) return stepWall(R, I, steer, wall, dt, ev);
+  if (Math.abs(R.psi) > 0.75) R.psi -= Math.sign(R.psi) * 2.6 * dt;          // aus der Pipe heraus wieder geradeaus
+  else if (Math.abs(steer) > 0.08) R.psi = clamp(R.psi + steer * 1.9 * dt, -0.75, 0.75);
+  else R.psi -= R.psi * Math.min(1, 1.1 * dt);
 
   const vs = Math.cos(R.psi), vx = Math.sin(R.psi);
   const slope = (groundHeight(R.x + vx * 0.4, R.s + vs * 0.4) - groundHeight(R.x - vx * 0.4, R.s - vs * 0.4)) / 0.8;
@@ -185,10 +231,11 @@ function stepGround(R, I, dt, ev) {
     if (R.popT <= 0) ev.push({ type: 'early', R });
   }
 
-  const nx = clamp(R.x + R.v * vx * dt, -HALF_WIDTH - 2, HALF_WIDTH + 2);
+  const lim = sideLimit(R.s), hard = Math.max(lim + 2 * (lim >= HALF_WIDTH), Math.abs(R.x) - 9 * dt);
+  const nx = clamp(R.x + R.v * vx * dt, -hard, hard);
   const ns = R.s + R.v * vs * dt;
   const h = groundHeight(nx, ns);
-  if (Math.abs(nx) > HALF_WIDTH) R.psi -= Math.sign(nx) * 2.5 * dt;   // Schneewand lenkt zurück
+  if (Math.abs(nx) > lim) R.psi -= Math.sign(nx) * 2.5 * dt;   // Schneewand lenkt zurück
 
   const ballistic = R.y + (R.vy - GRAV * dt) * dt;
   if (h < ballistic - 0.012) {
@@ -219,10 +266,78 @@ function stepGround(R, I, dt, ev) {
   }
   R.vy = clamp((h - R.y) / dt, -30, 14);
   R.x = nx; R.s = ns; R.y = h;
+  mountRail(R, ev);
+}
 
-  // Auf eine Box/Rail auffahren
+// Halfpipe: Fahrt über Boden und Wände. Die Geschwindigkeit liegt in der Fläche:
+// quer (w, über den Bogen gemessen) und bergab (vs). Die Schwerkraft bremst hinauf und schiebt hinunter.
+function stepWall(R, I, steer, wall, dt, ev) {
+  const sd = Math.sign(R.x) || 1, a = wallAngle(R.x), tilt = wallTilt(R.x, wall), high = a / LIP_ANGLE;
+  const up = R.psi * sd > 0;
+  // Lenken dreht die Fahrtrichtung, oben an der Wand kaum noch
+  if (Math.abs(steer) > 0.08) {
+    const to = R.psi + steer * 2.1 * (1 - high * 0.75) * dt;
+    if (Math.abs(to) < 1.12 || Math.abs(to) < Math.abs(R.psi)) R.psi = to;
+  } else if (a === 0) {
+    // ohne Lenken: in der Halfpipe weiterpendeln, auf der breiten Piste langsam geradeaus
+    if (PIPE.swing && Math.abs(R.psi) > 0.12) R.psi += (Math.sign(R.psi) * 0.98 - R.psi) * Math.min(1, 1.8 * dt);
+    else if (!PIPE.swing) R.psi -= R.psi * Math.min(1, 1.1 * dt);
+  }
+  let vs = R.v * Math.cos(R.psi), w = R.v * Math.sin(R.psi);
+  const pump = (R.tuck ? 1.6 : 0.8) + (steer * w > 0 ? 1.1 : 0) + (R.boost > 0 ? 1.4 : 0);          // Schwung holen
+  const drag = FRICTION + DRAG * R.drag * (R.tuck ? 0.7 : 1) * R.v * R.v + (R.brake ? 6 : 0) - (R.brake || high > 0.6 ? 0 : pump);
+  R.boost = Math.max(0, R.boost - dt);
+  const f = Math.max(0, 1 - drag * dt / Math.max(R.v, 1));
+  vs = vs * f + GRAV * SLOPE / Math.sqrt(1 + SLOPE * SLOPE) * dt; w = w * f - sd * GRAV * Math.sin(tilt) * dt;
+  // kommt der Fahrer fast zum Stehen, rollt er die Wand wieder hinunter
+  R.v = clamp(Math.hypot(vs, w), R.brake ? 6 : 8, 30); R.psi = Math.atan2(w, vs);
+  vs = R.v * Math.cos(R.psi); w = R.v * Math.sin(R.psi);
+
+  if (I.jump) {
+    I.jump = false;
+    if (nextLip(R) !== null) R.popT = POP_WINDOW;
+    else if (a < 0.25 && R.groundT > 0.15) {
+      ev.push({ type: 'ollie', R });
+      takeoff(R, R.vy + 2.9 + 2.1 * (R.isPlayer ? R.charge : 0.5));
+      R.y += 0.02;
+      return;
+    }
+  }
+  if (R.popT > 0) { R.popT -= dt; if (R.popT <= 0) ev.push({ type: 'early', R }); }
+
+  R.s += vs * dt;
+  let ax = Math.abs(R.x), na = a;
+  if (ax < PIPE.flat || (a === 0 && !up)) { R.x += w * dt; ax = Math.abs(R.x); if (ax > PIPE.flat) na = Math.max(0.001, wallAngle(R.x)); }
+  else { na = a + sd * w * dt / wallStep(a, wall); R.x = na > 0 ? sd * wallX(na) : sd * (PIPE.flat - 0.001); }
+  if (na >= LIP_ANGLE) return launch(R, sd, sd * w, vs, ev);
+  const h = groundHeight(R.x, R.s);
+  R.vy = clamp((h - R.y) / dt, -30, 30);
+  R.y = h;
+  mountRail(R, ev);
+}
+
+// Über die Wandkante hinaus: fast senkrecht hoch, leicht nach innen, damit man wieder in der Wand landet
+function launch(R, sd, w, vs, ev) {
+  R.x = sd * LIP;
+  const wall = wallHeight(R.s);
+  if (w < 2.4 || wall < 2.2) { R.psi = Math.atan2(-sd * Math.max(1, w * 0.4), vs); R.x = sd * (LIP - 0.02); R.y = groundHeight(R.x, R.s); return; }
+  let up = w < 9 ? w : 9 + (Math.min(w, 16) - 9) * 0.55;
+  if (R.popT > 0 || R.held) {
+    const late = R.popT <= 0, perfect = !late && POP_WINDOW - R.popT <= POP_PERFECT;
+    up += perfect ? 2.6 : late ? 1.0 : 1.7;
+    if (perfect) { R.score += 100; R.stats.pops++; }
+    ev.push({ type: 'pop', perfect, late, wall: true, R });
+  } else ev.push({ type: 'lip', R });
+  takeoff(R, up - SLOPE * vs);
+  const T = 2 * up / GRAV + 0.12;
+  R.pipe = { sd, vs, vx: -sd * 0.8 / T, lip: R.y = groundHeight(sd * (LIP + 0.01), R.s), s: R.s };
+  R.x = sd * (LIP - 0.002);
+}
+
+// Auf eine Box/Rail auffahren
+function mountRail(R, ev) {
   for (const r of RAILS) {
-    if (!done && R.s >= r.s0 && R.s < r.s0 + 1.2 && Math.abs(R.x - r.x) < 0.8) { startRail(R, r, false, ev); return; }
+    if (!R.done && R.s >= r.s0 && R.s < r.s0 + 1.2 && Math.abs(R.x - r.x) < 0.8) { startRail(R, r, false, ev); return; }
   }
 }
 
@@ -257,23 +372,45 @@ function stepAir(R, I, dt, ev) {
   R.airT += dt;
   R.vy -= GRAV * dt;
   const px = R.x, ps = R.s, py = R.y;
-  R.x = clamp(R.x + R.v * Math.sin(R.psi) * dt, -HALF_WIDTH - 2, HALF_WIDTH + 2);
-  R.s += R.v * Math.cos(R.psi) * dt;
+  if (R.pipe) {
+    // Halfpipe: die Nase folgt der Flugbahn, erst die Wand hinauf, oben bergab, dann die Wand hinunter
+    const P = R.pipe, up = R.vy + SLOPE * P.vs;
+    R.x += P.vx * dt; R.s += P.vs * dt;
+    R.psi = Math.atan2(P.sd * up, P.vs); R.v = Math.hypot(up, P.vs);
+    R.peak = Math.max(R.peak, R.y - P.lip + SLOPE * (R.s - P.s));
+  } else {
+    const wall = wallHeight(R.s), side = wall > 0.3 ? LIP - 0.25 : Math.max(sideLimit(R.s) + 2 * (LIP >= HALF_WIDTH), 0), keep = Math.max(side, Math.abs(R.x) - 6 * dt);
+    R.x = clamp(R.x + R.v * Math.sin(R.psi) * dt, -keep, keep);
+    R.s += R.v * Math.cos(R.psi) * dt;
+  }
   R.y += R.vy * dt;
   R.lean += (0 - R.lean) * Math.min(1, dt * 6);
 
   // Drehungen erst, wenn der Stick einmal in der Mitte war (sonst dreht man beim Anfahren ungewollt)
-  if (Math.abs(I.x) < 0.3) R.armedX = true;
+  // Gegenlenken geht immer
+  if (Math.abs(I.x) < 0.3 || I.x * R.spinW < -0.5) R.armedX = true;
   // Salto: Stick einmal zur Mitte oder in die Gegenrichtung seit dem Absprung
   if (R.dirY === null) R.dirY = Math.abs(I.y) < 0.3 ? 0 : Math.sign(I.y);
   if (Math.abs(I.y) < 0.3 || Math.sign(I.y) !== R.dirY) R.armedY = true;
   const ix = R.armedX && Math.abs(I.x) > 0.25 ? clamp(I.x, -1, 1) : 0;
-  const iy = R.armedY && Math.abs(I.y) > 0.45 ? clamp(I.y, -1, 1) : 0;
-  if (ix) R.spinW += (ix * 8 - R.spinW) * Math.min(1, dt * 9);
+  let iy = R.armedY && Math.abs(I.y) > 0.45 ? clamp(I.y, -1, 1) : 0;
+  // Verdreht? Stick in die Gegenrichtung bremst sofort und dreht zurück
+  if (ix) R.unturn = false;
+  if (ix) R.spinW += (ix * 8 - R.spinW) * Math.min(1, dt * (ix * R.spinW < 0 ? 18 : 9));
   else {
-    const d = Math.round(R.spin / Math.PI) * Math.PI - R.spin;
-    if (Math.abs(d) < 1.0) R.spinW += (30 * d - 9 * R.spinW) * dt;
-    else R.spinW *= 1 - 0.5 * dt;
+    // losgelassen: immer auf die nächste landbare Stellung eindrehen, nie quer hängen bleiben
+    let d = (R.unturn ? 0 : Math.round(R.spin / Math.PI) * Math.PI) - R.spin;
+    if (!R.unturn && Math.abs(d) > 1.0 && Math.abs(R.spinW) > 1.2 && d * R.spinW < 0) d += Math.sign(R.spinW) * Math.PI;
+    R.spinW += (30 * d - 9 * R.spinW) * dt;
+  }
+  // Salto zurücknehmen: Stick gegen die Drehrichtung führt zur letzten aufrechten Lage und hält dort an
+  if (iy && iy * R.flip < 0 && Math.abs(R.flip) > 0.5 && !R.flipBack) {
+    R.flipBack = true; R.backTo = (R.flip > 0 ? Math.floor((R.flip - 0.3) / TAU) : Math.ceil((R.flip + 0.3) / TAU));
+  }
+  if (R.flipBack) {
+    const d = R.backTo * TAU - R.flip;
+    if (iy) { if (Math.abs(d) < 0.9 || d * iy < 0) { iy = 0; R.armedY = false; R.dirY = Math.sign(I.y); } }
+    if (!iy) { R.flipGoal = R.backTo; if (Math.abs(I.y) < 0.3) R.flipBack = Math.abs(d) > 0.2; }
   }
   if (I.flip) {
     // Antippen dreht genau eine Runde, aber nur, wenn die Zeit bis zum Boden dafür reicht
@@ -281,7 +418,7 @@ function stepAir(R, I, dt, ev) {
     if (Math.abs(goal * TAU - R.flip) / 8 < predictAir(R) - 0.12) R.flipGoal = goal;
     I.flip = 0;
   }
-  if (iy) { R.flipW += (iy * 7 - R.flipW) * Math.min(1, dt * 9); R.flipGoal = null; }      // Stick unten = Backflip
+  if (iy) { R.flipW += (iy * 7 - R.flipW) * Math.min(1, dt * (iy * R.flipW < 0 ? 18 : 9)); R.flipGoal = null; }      // Stick unten = Backflip
   else {
     // losgelassen mit Schwung: den angefangenen Salto selbst zu Ende drehen
     if (R.flipGoal === null && Math.abs(R.flipW) > 2.5) {
@@ -319,7 +456,7 @@ function stepAir(R, I, dt, ev) {
           R.score += total; R.stats.tricks += items.length;
           ev.push({ type: 'land', items, total, mult: comboMult(items.length), perfect: false, airT: R.airT, R });
         }
-        R.spin = 0; R.flip = 0;
+        R.spin = 0; R.flip = 0; R.pipe = null;
         startRail(R, r, true, ev);
         return;
       }
@@ -328,7 +465,7 @@ function stepAir(R, I, dt, ev) {
   const h = groundHeight(R.x, R.s);
   if (R.y <= h) {
     // In die Stirnwand eines Kickers gekracht
-    if (h - groundHeight(px, ps) > 1.6 && R.airT > 0.3) { R.y = h; return crash(R, 'KANTE GETROFFEN!', ev); }
+    if (!R.pipe && wallHeight(R.s) < 0.3 && h - groundHeight(px, ps) > 1.6 && R.airT > 0.3) { R.y = h; return crash(R, 'KANTE GETROFFEN!', ev); }
     land(R, ev);
   }
 }
@@ -337,10 +474,12 @@ function stepCrash(R, I, dt, ev) {
   R.crashT += dt;
   R.v = Math.max(3, R.v - 6 * dt);
   R.s += R.v * dt;
+  // in der Wand gestürzt: hinunterrutschen
+  if (wallHeight(R.s) > 0.05 && Math.abs(R.x) > PIPE.flat - 0.6) R.x -= Math.sign(R.x) * (2 + 5 * Math.min(1, R.crashT)) * Math.cos(wallTilt(R.x, wallHeight(R.s))) * dt;
   R.y = groundHeight(R.x, R.s);
-  I.jump = false;
+  I.jump = false; I.turn = false;
   if (R.crashT > 1.5) {
-    R.mode = 'ground'; R.v = 9; R.vy = (groundHeight(R.x, R.s + 0.2) - R.y) / 0.2 * 9; R.psi = 0; R.spin = 0; R.flip = 0; R.groundT = 0;
+    R.mode = 'ground'; R.v = 9; R.vy = (groundHeight(R.x, R.s + 0.2) - R.y) / 0.2 * 9; R.psi = PIPE.swing && pipeRun(R.s) ? -(Math.sign(R.x) || 1) * 0.6 : 0; R.spin = 0; R.flip = 0; R.groundT = 0;
     R.lastLip = null;
     ev.push({ type: 'recover', R });
   }
@@ -384,6 +523,18 @@ export function botInput(R, I, random = Math.random) {
   const sk = R.skill;
   I.grab = null; I.y = 0; I.x = 0;
   if (R.mode === 'ground') {
+    const run = pipeRun(R.s);
+    // Seitenwände: manche Bots nehmen sie mit, in der Halfpipe alle
+    if (run && R.wallRun !== run) { R.wallRun = run; R.wallGo = !!PIPE.swing || random() < 0.25 + sk * 0.4; }
+    if (run && R.wallGo && (PIPE.swing || R.s < run.s1 - 34)) {
+      const dir = Math.abs(R.psi) > 0.12 ? Math.sign(R.psi) : R.lane < 0 ? -1 : 1;
+      if (Math.abs(R.x) < PIPE.flat + 1.5) I.x = clamp((dir * (0.86 + 0.2 * sk) - R.psi) * 4, -1, 1);
+      const eta = R.popT > 0 ? null : nextLip(R);
+      if (eta === null) R.popAt = R.popT > 0 ? R.popAt : 0;
+      else if (!R.popAt) R.popAt = random() < 0.4 + sk * 0.55 ? 0.05 + random() * (0.08 + (1 - sk) * 0.35) : -1;
+      else if (R.popAt > 0 && eta <= R.popAt) { I.jump = true; R.popAt = -1; }
+      return;
+    }
     const f = nextFeature(R);
     // jeder Bot hat seine eigene Spur, damit nicht alle übereinander fahren
     const room = f && f.kicker ? Math.max(0, f.kicker.w / 2 - 1.2) : 0;
@@ -407,6 +558,7 @@ export function botInput(R, I, random = Math.random) {
   }
   if (R.mode !== 'air') return;
   if (!R.plan) {
+    const sk = R.skill * (PIPE.swing && R.pipe ? 0.8 : 1);      // in der Halfpipe gibt es doppelt so viele Sprünge
     const air = predictAir(R);
     const room = air - 0.45;
     let flips = 0, half = 0;

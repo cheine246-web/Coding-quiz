@@ -1,7 +1,7 @@
 // Tannenwald, Kicker-Fahnen, Rails, Zielbögen, Netze, Publikum, Sessellift
 import * as THREE from '../../vendor/three.min.js';
 import { mergeGeometries, RoundedBoxGeometry } from '../../vendor/three.min.js';
-import { LEVEL, KICKERS, RAILS, HALF_WIDTH, FINISH, END, START, groundHeight, railHeight } from '../track.js';
+import { LEVEL, PIPE, LIP, wallHeight, KICKERS, RAILS, HALF_WIDTH, FINISH, END, START, groundHeight, railHeight } from '../track.js';
 import { mulberry, clamp } from './noise.js';
 import { texture, banner } from './textures.js';
 import { buildTrees } from './trees.js';
@@ -147,6 +147,39 @@ function buildFlags(scene) {
   };
 }
 
+// ---------- Halfpipe: Leuchtband an der Kante, Fahnen, Zuschauer auf dem Rand ----------
+function buildPipe(scene, atlas) {
+  if (!PIPE.runs.length) return () => {};
+  const mats = NIGHT ? [glow(neon(0), 2.3), glow(neon(1), 2.3)] : [std(0x10a8f0, { roughness: 0.35 }), std(0xff2e74, { roughness: 0.35 })];
+  for (const p of PIPE.runs) {
+    [-1, 1].forEach((side, i) => {
+      const x = side * (LIP + 0.34), pts = [];
+      for (let s = p.s0 + 9; s <= p.s1 - 9; s += 3) pts.push(V(x, groundHeight(x, s) + 0.05, -s));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.055, 6), mats[i]);
+      scene.add(tube);
+      // Höhenstangen: an ihnen sieht man, wie hoch der Sprung war
+      const pole = std(0x20242e, { metalness: 0.6, roughness: 0.35 });
+      for (let s = p.s0 + 26; s < p.s1 - 16; s += 36) {
+        const px = side * (LIP + 1.0), y = groundHeight(px, s);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 5.2, 8), pole); m.position.set(px, y + 2.6, -s); m.castShadow = true; scene.add(m);
+        for (let h = 1; h <= 5; h++) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.13, 10), mats[h % 2 ? i : 1 - i]); r.position.set(px, y + h, -s); scene.add(r); }
+      }
+    });
+  }
+  // Zuschauer stehen in Gruppen auf dem Rand, nur in der eigentlichen Halfpipe-Strecke
+  if (!PIPE.swing) return () => {};
+  const rnd = mulberry(31), groups = PIPE.runs.map((p) => {
+    const list = [];
+    for (let s = p.s0 + 18; s < p.s1 - 14; s += 0.75) {
+      if (Math.sin(s * 0.11) + Math.sin(s * 0.047 + 1) < -0.35) continue;
+      const side = rnd() < 0.5 ? -1 : 1, x = side * (LIP + 1.7 + rnd() * 2.6), at = s + rnd();
+      list.push({ x, y: groundHeight(x, at) - 0.1, s: at, side, ph: rnd() * 7, k: 0.92 + rnd() * 0.14, n: ((rnd() * 8) | 0) + (rnd() < 0.42 ? 8 : 0) });
+    }
+    return { p, update: people(scene, atlas, list) };
+  });
+  return (t, sNow, cheer) => { for (const g of groups) if (sNow > g.p.s0 - 90 && sNow < g.p.s1 + 10) g.update(t, 0.05 + cheer * 0.3); };
+}
+
 function buildNets(scene) {
   const net = texture((() => {
     const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -194,16 +227,21 @@ function buildAds(scene) {
 
 function buildCrowd(scene, atlas) {
   // Zuschauer: vorgerenderte Figuren (Fahrermodell ohne Board), 8 Typen, unten jubelnd
-  const rnd = mulberry(77), lists = Array.from({ length: 16 }, () => []);
+  const rnd = mulberry(77), all = [];
   for (let i = 0; i < 520; i++) {
     const side = i % 2 ? 1 : -1, row = rnd() * 3.6, s = FINISH - 52 + rnd() * 78;
     const x = side * (HALF_WIDTH + 2.6 + row);
-    lists[((rnd() * 8) | 0) + (rnd() < 0.42 ? 8 : 0)].push({ x, y: groundHeight(x, s) - 0.1 + row * 0.22, s, side, ph: rnd() * 7, k: 0.92 + rnd() * 0.14 });
+    const n = ((rnd() * 8) | 0) + (rnd() < 0.42 ? 8 : 0);
+    all.push({ n, x, y: groundHeight(x, s) - 0.1 + row * 0.22, s, side, ph: rnd() * 7, k: 0.92 + rnd() * 0.14 });
   }
+  return people(scene, atlas, all);
+}
+function people(scene, atlas, all) {
+  const lists = Array.from({ length: 16 }, (_, n) => all.filter((f) => f.n === n));
   const mat = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false });
   mat.alphaToCoverage = true;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = V(0, 1, 0), col = new THREE.Color();
-  const meshes = lists.map((list, n) => {
+  const meshes = lists.map((list, n) => ({ list, n })).filter((e) => e.list.length).map(({ list, n }) => {
     const geo = new THREE.PlaneGeometry(1.1, 2.2); geo.translate(0, 1.1, 0);
     const uv = geo.getAttribute('uv');
     for (let i = 0; i < 4; i++) uv.setXY(i, ((n % 8) + uv.getX(i)) / 8, ((n < 8 ? 1 : 0) + uv.getY(i)) / 2);
@@ -350,7 +388,7 @@ export function buildScenery(target, spots, world) {
   buildNets(scene);
   buildAds(scene);
   buildLamps(scene, target);
-  const crowd = buildCrowd(scene, world.crowd);
+  const crowd = buildCrowd(scene, world.crowd), pipe = buildPipe(scene, world.crowd);
   const lift = buildLift(scene);
   arch(scene, 7, 'GIPFEL KING', 'START', '#0b2b78', '#1a6dff', 0x1456e0, '#fff');
   arch(scene, FINISH, 'FINISH', LEVEL.name + ' OPEN', '#ff7a00', '#ff2e5b', 0xf0332b, '#fff');
@@ -358,6 +396,7 @@ export function buildScenery(target, spots, world) {
   return (time, sNow, cheer) => {
     flags(time, sNow);
     lift(time);
+    pipe(time, sNow, cheer);
     if (Math.abs(sNow - FINISH) < 120) crowd(time, 0.06 + cheer * 0.3);
   };
 }
