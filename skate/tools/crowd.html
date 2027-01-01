@@ -1,0 +1,18 @@
+<body style="margin:0"><script type="module">
+// Zuschauer als Bilder: 8 Figuren, oben Arme unten, unten jubelnd. Öffnen, Bild speichern, dann crowd.py
+import * as THREE from '../vendor/three.min.js';
+import { loadBodies, Body, LOOKS, newPose, samplePose, bodyQuat, V } from '../js/gfx/body.js';
+await loadBodies();
+const W = 160, H = 320, r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W * 8 * 2, H * 2 * 2); r.setClearColor(0, 0); document.body.append(r.domElement);
+const e = new THREE.Scene(); e.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ side: 1, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying vec3 d;void main(){vec3 n=normalize(d);gl_FragColor=vec4(n.y>0.?mix(vec3(.62,.66,.70),vec3(.30,.42,.62),n.y):vec3(.42,.40,.37),1.);}' })));
+const s = new THREE.Scene(); s.environment = new THREE.PMREMGenerator(r).fromScene(e).texture; s.environmentIntensity = 0.62; const d = new THREE.DirectionalLight(new THREE.Color(1, 0.86, 0.68), 1.9); d.position.set(5, 6, 8); s.add(d);
+const J = [['Nico', '#3f6fb4', '#3f6fb4', '#2b2e38'], ['Yuki', '#d9d4c9', '#c9c4b8', '#4a5f80'], ['Malik', '#8e2f38', '#7b2630', '#b9a98a'], ['Jule', '#e7e2d6', '#e7e2d6', '#31343e'], ['Nico', '#22252e', '#22252e', '#8b7a5e'], ['Jule', '#3c8f7a', '#3c8f7a', '#c9c2b2'], ['Malik', '#2c3e66', '#26365a', '#3a3c44'], ['Yuki', '#c8772c', '#b96a24', '#26282f']];
+J.forEach((c, i) => { for (const k of [0, 1]) {
+  const L = LOOKS[c[0]], b = new Body({ ...L, a: c[1], b: c[2], pants: c[3], pants2: c[3], back: i % 2 ? false : L.back, hatC: c[3], hatB: c[1], brand: ['', ''], logo: ['wave', 'bolt', 'crown', 'disc'][i % 4], print: '#efe9dc' }), p = samplePose(newPose(), 'ride', 0.4), t = (i * 23 % 24) - 12;
+  p.hip.set(0, 1.0, 0); p.pel.copy(bodyQuat([0, 2, 0])); p.ch.copy(bodyQuat([t, k ? -4 : 4, 0])); p.hd.copy(bodyQuat([t + (i * 37 % 40) - 20, k ? -6 : 4, 0])); p.hF.copy(p.ch); p.hB.copy(p.ch); p.aF.set(0, 0.187, -0.12); p.aB.set(0, 0.187, 0.13); p.fF.copy(bodyQuat([14, 0, 0])); p.fB.copy(bodyQuat([-14, 0, 0])); p.kF.set(1, 0, -0.2); p.kB.set(1, 0, 0.2); p.bp.set(0, -9, 0);
+  if (k) { p.wF.set(0.10, 1.02, -0.34); p.wB.set(...(i % 2 ? [0.26, 0.18, 0.14] : [0.10, 1.0, 0.36])); p.eF.set(-0.3, 0, -1); p.eB.set(-0.3, i % 2 ? -1 : 0, 1); } else { p.wF.set(0.10, -0.04, -0.27); p.wB.set(...(i % 3 ? [0.10, -0.04, 0.27] : [0.28, 0.24, 0.06])); p.eF.set(-0.5, -0.4, -0.8); p.eB.set(-0.5, -0.4, 0.8); }
+  b.solve(p); b.light.value.set(1, 1); const g = new THREE.Group(); g.rotation.y = -Math.PI / 2; g.add(b.root); g.position.set((i - 3.5) * 1.1, (k ? 0 : 2.2) - 0.11, 0); s.add(g);
+} });
+const c = new THREE.OrthographicCamera(-4.4, 4.4, 4.4, 0, 0.1, 60); c.position.set(0, 0, 20); s.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+await new Promise((ok) => setTimeout(ok, 300)); r.render(s, c); window.png = r.domElement.toDataURL('image/png'); document.title = 'ok';
+</script></body>

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#20242e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Beton King – 3D Skateboard</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="preload" href="fonts/barlow-900.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <div class="hud-left">
+      <div class="label" id="hud-label">LAUF 1</div>
+      <div id="score">0</div>
+      <div id="special"><i></i><span>SPECIAL</span></div>
+    </div>
+    <div class="hud-center"><div id="timer">1:00</div><div id="target"></div></div>
+    <div class="hud-right"><button id="btn-pause" aria-label="Pause">❚❚</button></div>
+  </div>
+  <div id="popups"></div>
+  <div id="balance" class="hidden"><i></i></div>
+  <div id="combo" class="hidden"><div id="tricks"></div><div id="points"></div></div>
+  <div id="warn" class="hidden"></div>
+  <div id="banner" class="hidden"></div>
+  <div id="hint" class="hidden"></div>
+
+  <div id="controls" class="hidden">
+    <div id="zone-l" class="zone"></div>
+    <div id="zone-r" class="zone"></div>
+    <div id="stick-l" class="stick"><div class="knob"></div><span class="lbl up">▲</span><span class="lbl down">▼</span><span class="lbl left">◀</span><span class="lbl right">▶</span></div>
+    <div id="pads">
+      <div class="pad act" data-g="manual" style="--a:78;--c:#ffd23f"><b>MANUAL</b></div>
+      <div class="pad act" data-g="grind" style="--a:112;--c:#37e6a0"><b>GRIND</b></div>
+      <div class="pad act" data-g="grab" style="--a:146;--c:#ff5b6e"><b>GRAB</b></div>
+      <div class="pad act" data-g="flip" style="--a:180;--c:#4db4ff"><b>FLIP</b></div>
+      <div class="pad" data-g="special" id="btn-special"><b>SPECIAL</b></div>
+      <div class="pad" data-g="jump" id="btn-jump"><b>OLLIE</b><i>halten</i></div>
+    </div>
+  </div>
+
+  <div id="rotate" class="hidden">
+    <div class="phone"></div>
+    <h2>Dreh dein Handy</h2>
+    <p>Beton King ist für das Querformat gemacht.</p>
+    <button id="btn-rotate" class="big">QUERFORMAT EINSCHALTEN</button>
+    <button id="btn-portrait" class="small">Trotzdem hochkant spielen</button>
+  </div>
+
+  <div id="screen-menu" class="screen active">
+    <div class="menu">
+      <div class="kicker">STREET &amp; VERT SKATEBOARDING</div>
+      <h1>BETON <span>KING</span></h1>
+      <div id="skaters" role="group" aria-label="Skater wählen"></div>
+      <div id="tiers" role="group" aria-label="Contest wählen"></div>
+      <div class="starts"><button id="btn-contest" class="big">CONTEST STARTEN</button><button id="btn-free" class="big alt">TRAINING</button></div>
+      <div class="row">
+        <button id="btn-howto" class="small">Steuerung &amp; Tricks</button>
+        <button id="btn-scores" class="small">Highscores</button>
+        <button id="btn-music" class="small">Musik: An</button>
+        <button id="btn-sound" class="small">Effekte: An</button>
+        <button id="btn-quality" class="small">Grafik: Auto</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="screen-howto" class="screen">
+    <div class="panel wide">
+      <h2>Steuerung &amp; Tricks</h2>
+      <div class="split top">
+        <ul>
+          <li><b>Stick links</b>: lenken, ↑ schneller, ↓ bremsen. In der Luft ← → drehen.</li>
+          <li><b>OLLIE</b> halten = Schwung holen, loslassen = springen. In der Rampe kurz vor der Kante loslassen.</li>
+          <li><b>FLIP, GRAB, GRIND</b> + Richtung = anderer Trick. Richtung mit dem Stick halten <u>oder</u> den Finger vom Knopf wegziehen.</li>
+          <li><b>FLIP</b> noch einmal tippen: Double Kickflip, 360 Flip, Triple …</li>
+          <li><b>GRAB</b> halten bringt mehr Punkte. Vor der Landung loslassen!</li>
+          <li><b>GRIND</b> nah an Rail, Kante oder Rampenkante drücken. Dann mit dem Stick ← → <b>balancieren</b>.</li>
+          <li><b>MANUAL</b> kurz vor der Landung drücken: Die Combo läuft weiter. Mit ↑ ↓ balancieren.</li>
+          <li><b>SPECIAL</b>: Leiste voll? In der Luft drücken.</li>
+        </ul>
+        <div>
+          <table class="tricks">
+            <tr><th></th><th>FLIP</th><th>GRAB</th><th>GRIND</th></tr>
+            <tr><td>–</td><td>Kickflip</td><td>Indy</td><td>50-50</td></tr>
+            <tr><td>▲</td><td>Impossible</td><td>Nosegrab</td><td>Nosegrind</td></tr>
+            <tr><td>▼</td><td>Pop Shove-It</td><td>Tailgrab</td><td>5-0</td></tr>
+            <tr><td>◀</td><td>Kickflip</td><td>Melon</td><td>Noseslide</td></tr>
+            <tr><td>▶</td><td>Heelflip</td><td>Indy</td><td>Tailslide</td></tr>
+            <tr><td>◤</td><td>Hardflip</td><td>Japan Air</td><td>Crooked</td></tr>
+            <tr><td>◥</td><td>Inward Heel</td><td>Airwalk</td><td>Overcrook</td></tr>
+            <tr><td>◣</td><td>Varial Kickflip</td><td>Method</td><td>Smith</td></tr>
+            <tr><td>◢</td><td>Varial Heelflip</td><td>Stalefish</td><td>Feeble</td></tr>
+          </table>
+          <p>Jeder Trick erhöht den Multiplikator. Die Punkte zählen erst, wenn du <b>sauber landest</b>. Wiederholte Tricks bringen weniger.</p>
+        </div>
+      </div>
+      <p class="keys">Tastatur: Pfeile oder WASD · Leertaste Ollie · J Flip · L Grab · I Grind · K Manual · U Special · P Pause. Gamepads gehen auch.</p>
+      <button class="big" data-goto="menu">OK</button>
+    </div>
+  </div>
+
+  <div id="screen-scores" class="screen">
+    <div class="panel narrow">
+      <h2>Highscores</h2>
+      <div id="scores-list"></div>
+      <button class="big" data-goto="menu">ZURÜCK</button>
+    </div>
+  </div>
+
+  <div id="screen-pause" class="screen">
+    <div class="panel narrow center">
+      <h2>Pause</h2>
+      <button id="btn-resume" class="big">▶ WEITER</button>
+      <div class="row"><button id="btn-restart" class="small">↺ Neustart</button><button id="btn-music2" class="small">Musik: An</button><button id="btn-quit" class="small">Menü</button></div>
+    </div>
+  </div>
+
+  <div id="screen-judge" class="screen">
+    <div class="panel over">
+      <div class="col center">
+        <div id="judge-badge" class="badge hidden"></div>
+        <h2 id="judge-title"></h2>
+        <div id="judges"></div>
+        <div id="judge-mean">0</div>
+        <div id="judge-stats"></div>
+        <button id="btn-next" class="big">NÄCHSTER LAUF</button>
+        <div class="row"><button id="btn-judge-menu" class="small">Menü</button></div>
+      </div>
+      <div class="col">
+        <h3 id="judge-table-title">Zwischenstand · zwei beste Läufe</h3>
+        <div id="judge-table"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="loading"><div class="kicker">BETON KING</div><div class="spinner"></div><div>Park wird gebaut …</div></div>
+  <div id="nogl" class="screen"><div class="panel narrow center"><h2>Kein 3D möglich</h2><p>Dein Browser unterstützt WebGL nicht oder hat es abgeschaltet.</p></div></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
