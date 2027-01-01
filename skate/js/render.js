@@ -74,15 +74,15 @@ export async function createView(canvas, qualityName = 'auto', onLost = () => {}
         } else { const a = ba + cineT * 0.35 + 0.8; cam.lerp(tmp2.set(P.x - sin(a) * 4.2, P.y + 0.9, P.z + cos(a) * 4.2), k(2.5)); look.lerp(tmp2.set(P.x, P.y + 0.1, P.z), k(6)); }
       } else {
         cineT = 0; const vx = air ? S.vel[0] : S.f[0] * S.v, vz = air ? S.vel[2] : S.f[2] * S.v, hv = hypot(vx, vz);
-        let vertAir = 0, to = yaw, rate = 3.4, wantD = 4.25 + clamp(sp - 8, 0, 6) * 0.07, wantP = 0.27, vert = 0;
+        let vertAir = 0, to = yaw, rate = 3.4, wantD = 3.25 + clamp(sp - 7, 0, 7) * 0.09, wantP = 0.19, vert = 0;
         if (rag) { rate = 0.8; wantD = 4.6; wantP = 0.36; to = yaw + 0.25; }
-        else if (S.vert || S.mode === 'lip') { const n = S.vert ? S.vert.nh : S.lip.nh, al = S.vert ? (S.vel[0] * -n[2] + S.vel[2] * n[0]) : 0; to = atan2(-n[0] + -n[2] * clamp(al * 0.07, -0.5, 0.5), n[2] - n[0] * clamp(al * 0.07, -0.5, 0.5)); rate = 4.2; vert = 1; if (S.vert && !vertWas) copeY = S.p[1]; vertAir = S.vert ? 1 : 0; wantD = 4.5 + (S.vert ? max(0, S.p[1] - copeY) * 0.45 : 0.6); wantP = 0.10; }
-        else if (S.mode === 'ground' && S.n[1] < 0.7) { const n = tmp.set(S.n[0], 0, S.n[2]).normalize(); if (S.f[1] > 0.1) { to = atan2(-n.x + S.f[0] * 0.6, n.z - S.f[2] * 0.6); vert = 0.5; wantD = 4.7; } else if (hv > 1) { to = atan2(vx, -vz); rate = 2.6; } }
+        else if (S.vert || S.mode === 'lip') { const n = S.vert ? S.vert.nh : S.lip.nh, al = S.vert ? (S.vel[0] * -n[2] + S.vel[2] * n[0]) : 0; to = atan2(-n[0] + -n[2] * clamp(al * 0.07, -0.5, 0.5), n[2] - n[0] * clamp(al * 0.07, -0.5, 0.5)); rate = 4.2; vert = 1; if (S.vert && !vertWas) copeY = S.p[1]; vertAir = S.vert ? 1 : 0; wantD = 4.1 + (S.vert ? max(0, S.p[1] - copeY) * 0.45 : 0.6); wantP = 0.10; }
+        else if (S.mode === 'ground' && S.n[1] < 0.7) { const n = tmp.set(S.n[0], 0, S.n[2]).normalize(); if (S.f[1] > 0.1) { to = atan2(-n.x + S.f[0] * 0.6, n.z - S.f[2] * 0.6); vert = 0.5; wantD = 4.2; } else if (hv > 1) { to = atan2(vx, -vz); rate = 2.6; } }
         else if (hv > 0.8) { to = atan2(vx, -vz); if (S.mode === 'grind') to += 0.28 * (S.grind.dir > 0 ? 1 : -1); if (S.groundT < 1.2 && S.mode === 'ground' && abs(ang(to - yaw)) > 1.4) rate = 3.0; }
         let d = ang(to - yaw); if (abs(d) > 2.6) { swing = swing || (d > 0 ? 1 : -1); d = abs(d) * swing; } else if (abs(d) < 0.6) swing = 0;
         yaw += clamp(d * k(rate), -4.4 * real, 4.4 * real); pitch = lerp(pitch, wantP, k(3)); dist = lerp(dist, wantD * far, k(2.6)); vertK = lerp(vertK, vert, k(4));
-        vertWas = !!S.vert; riseK = lerp(riseK, vertAir, k(vertAir ? 5 : 3)); const up = max(0, S.p[1] - copeY) * riseK; const py = rag ? P.y + 0.35 : lerp(S.p[1] + 1.0, S.p[1] + 0.75, vertK); lookH = py - up * 0.34; look.x = lerp(look.x, P.x, k(16)); look.z = lerp(look.z, P.z, k(16)); look.y = lerp(look.y, lookH, k(air ? 12 : 9));
-        const cp = cos(pitch), want = tmp.set(look.x - sin(yaw) * cp * dist, look.y + sin(pitch) * dist + 0.42 - up * 0.42, look.z + cos(yaw) * cp * dist);
+        vertWas = !!S.vert; riseK = lerp(riseK, vertAir, k(vertAir ? 5 : 3)); const up = max(0, S.p[1] - copeY) * riseK; const py = rag ? P.y + 0.35 : lerp(S.p[1] + 0.92, S.p[1] + 0.75, vertK); lookH = py - up * 0.34; look.x = lerp(look.x, P.x, k(16)); look.z = lerp(look.z, P.z, k(16)); look.y = lerp(look.y, lookH, k(air ? 12 : 9));
+        const cp = cos(pitch), want = tmp.set(look.x - sin(yaw) * cp * dist, look.y + sin(pitch) * dist + 0.34 - up * 0.34, look.z + cos(yaw) * cp * dist);
         // nicht durch Wände und Boden
         const dir = tmp2.copy(want).sub(look), L = dir.length(); dir.divideScalar(L); const w = ray([look.x, look.y + 0.15, look.z], dir.toArray(), L + 0.3); if (w) want.copy(look).addScaledVector(dir, max(1.3, w.d - 0.3)); const fl = floorAt(want.x, want.y, want.z, 1.2); if (fl) want.y = max(want.y, fl.p[1] + 0.55);
         cam.lerp(want, k(18));

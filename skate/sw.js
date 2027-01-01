@@ -1,12 +1,12 @@
 // Offline spielbar nach dem ersten Laden. Network-first, damit Updates sofort ankommen.
-const CACHE = 'betonking-v1';
+const CACHE = 'betonking-v2';
 const FILES = ['./', 'index.html', 'style.css', 'icon.svg', 'manifest.webmanifest',
   'js/audio.js', 'js/contest.js', 'js/main.js', 'js/park.js', 'js/render.js', 'js/sim.js',
   'js/gfx/body.js', 'js/gfx/fx.js', 'js/gfx/noise.js', 'js/gfx/post.js', 'js/gfx/ragdoll.js', 'js/gfx/skater.js',
   'js/gfx/sky.js', 'js/gfx/textures.js', 'js/gfx/world.js', 'vendor/three.min.js', 'models/brow_f.webp', 'models/brow_m.webp',
-  'models/eyes.webp', 'models/hair_long.webp', 'models/hair_tail.webp', 'models/jacket.webp', 'models/jacket_n.webp', 'models/lash.webp',
-  'models/moves.bin', 'models/pants.webp', 'models/pants_n.webp', 'models/skater.bin', 'models/skin_f0.webp', 'models/skin_f1.webp',
-  'models/skin_m0.webp', 'models/skin_m1.webp', 'models/tee.webp', 'models/tee_n.webp', 'world/crowd.webp', 'world/deck.webp',
+  'models/eyes.webp', 'models/hair_long.webp', 'models/hair_tail.webp', 'models/jacket_m.webp', 'models/jacket_m_n.webp', 'models/jacket_f.webp', 'models/jacket_f_n.webp', 'models/lash.webp',
+  'models/moves.bin', 'models/pants_m.webp', 'models/pants_m_n.webp', 'models/pants_f.webp', 'models/pants_f_n.webp', 'models/skater.bin', 'models/skin_f0.webp', 'models/skin_f1.webp',
+  'models/skin_m0.webp', 'models/skin_m1.webp', 'models/tee_m.webp', 'models/tee_m_n.webp', 'models/tee_f.webp', 'models/tee_f_n.webp', 'world/crowd.webp', 'world/deck.webp',
   'world/deck_n.webp', 'world/ground.webp', 'world/ground_n.webp', 'world/light.webp', 'world/noise.webp', 'world/ramp.webp',
   'world/ramp_n.webp', 'world/sheet.webp', 'world/sheet_n.webp', 'world/sky.webp', 'world/sun.webp', 'world/trees.webp',
   'world/wall.webp', 'world/wall_n.webp', 'world/who_Jule.webp', 'world/who_Malik.webp', 'world/who_Nico.webp', 'world/who_Yuki.webp',

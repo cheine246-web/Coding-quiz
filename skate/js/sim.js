@@ -14,6 +14,7 @@ export const spinAbout = (v, k, a) => { const c = cos(a), s = sin(a), d = dot(k,
 const flat = (v, n) => norm(add(v, n, -dot(v, n)));
 
 export const G = 11.5, CRUISE = 9.0, FAST = 11.4, VMAX = 17;
+export const PUSH = { on: 0.20, off: 0.44, again: 0.60, re: 0.08, len: 0.90 };                 // Zeiten in der Schubbewegung (s)
 const SPIN = 7.4;
 
 // ---------------------------------------------------------------------
@@ -141,13 +142,16 @@ function stepGround(S, I, dt, ev) {
   // ----- Tempo -----
   const slope = -G * S.f[1];                                   // Hangabtrieb in Fahrtrichtung
   S.v += slope * (S.f[1] > 0 ? (steep ? 0.58 : 0.85) : 1.0) * dt;          // in der Rampe wird mitgepumpt
-  S.v -= (0.18 + 0.0045 * S.v * S.v) * dt;
+  S.v -= (S.v > CRUISE || I.y < -0.3 ? 0.18 + 0.0045 * S.v * S.v : 0.05 + 0.0010 * S.v * S.v) * dt;      // gute Rollen: Reisetempo hält lange
   const want = S.over ? 0 : I.y > 0.5 ? FAST : CRUISE;
   S.brake += ((I.y < -0.62 && !S.manual && flatness > 0.9 && S.v > 0.4 ? 1 : 0) - S.brake) * (1 - Math.exp(-dt * 10));
   if (S.brake > 0.1) S.v = max(0, S.v - 11 * S.brake * dt);
-  // Anschubsen: ein Schub je Bewegung, der Fuß ist zwischen 25 % und 55 % der Bewegung am Boden
-  if (S.pushN) { const q = S.pushT / S.pushD; if (q > 0.22 && q < 0.58 && flatness > 0.86) S.v += (S.pushA / (0.36 * S.pushD)) * dt; if (q >= 1) S.pushN = 0; }
-  else if (S.v < want - 0.5 && flatness > 0.88 && S.brake < 0.1 && !S.manual && !S.held && !S.turn180 && S.groundT > 0.25 && I.y > -0.5 && !S.over) { S.pushN = 1; S.pushT = 0; S.pushA = clamp(want - S.v, 0.8, 3.1); S.pushD = 0.86; ev.push({ type: 'push', S }); }
+  // Anschubsen: erst wenn das Tempo deutlich gefallen ist, dann ein bis drei Schübe am Stück, danach wird gerollt
+  if (S.pushN) {
+    const t = S.pushT; if (t > PUSH.on && t < PUSH.off && flatness > 0.86) S.v += S.pushA / (PUSH.off - PUSH.on) * dt;
+    if (t >= PUSH.again && S.pushN < 3 && S.v < want - 1.4 && flatness > 0.88 && S.brake < 0.1) { S.pushN++; S.pushT = PUSH.re; S.pushA = clamp(want - S.v, 1.2, 3.2); ev.push({ type: 'push', S }); }
+    else if (t >= PUSH.len) S.pushN = 0;
+  } else if (S.v < (I.y > 0.5 ? FAST - 2.2 : CRUISE * 0.58) && flatness > 0.9 && S.brake < 0.1 && !S.manual && !S.held && !S.turn180 && !S.combo && S.groundT > (S.v < 2.5 ? 0.3 : 0.8) && S.pushT > (S.v < 2.5 ? 0 : 2.4) && I.y > -0.5 && !S.over) { S.pushN = 1; S.pushT = 0; S.pushA = clamp(want - S.v, 1.0, 3.2); ev.push({ type: 'push', S }); }
   if (S.over && S.v > 0) S.v = max(0, S.v - 2.5 * dt);
   // Umkehren, wenn der Schwung am Hang aufgebraucht ist
   if (S.v < 0.15 && slope < -0.6) { S.f = mul(S.f, -1); S.stance ^= 1; S.v = 0.2; if (S.manual) S.manual = null; }
