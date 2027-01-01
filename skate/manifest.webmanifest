@@ -1,0 +1,11 @@
+{
+  "name": "Beton King – 3D Skateboard",
+  "short_name": "Beton King",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#20242e",
+  "theme_color": "#20242e",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
