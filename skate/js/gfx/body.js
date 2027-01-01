@@ -14,7 +14,7 @@ export let DATA = null;
 
 export async function loadBodies() {
   const url = (f) => new URL('../../models/' + f, import.meta.url).href, loader = new THREE.TextureLoader();
-  const names = ['jacket', 'jacket_n', 'tee', 'tee_n', 'pants', 'pants_n', 'skin_m0', 'skin_m1', 'skin_f0', 'skin_f1', 'hair_long', 'hair_tail', 'eyes', 'brow_m', 'brow_f', 'lash'];
+  const names = [...['jacket', 'tee', 'pants'].flatMap((n) => [n + '_m', n + '_m_n', n + '_f', n + '_f_n']), 'skin_m0', 'skin_m1', 'skin_f0', 'skin_f1', 'hair_long', 'hair_tail', 'eyes', 'brow_m', 'brow_f', 'lash'];
   const bin = (f) => fetch(url(f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.arrayBuffer(); });
   const [buf, mov, ...tex] = await Promise.all([bin('skater.bin'), bin('moves.bin'), ...names.map((n) => loader.loadAsync(url(n + '.webp')))]);
   const T = {}; names.forEach((n, i) => { T[n] = tex[i]; T[n].anisotropy = 8; if (/^(skin|hair|eyes|brow|lash)/.test(n)) T[n].colorSpace = THREE.SRGBColorSpace; });
@@ -92,9 +92,9 @@ function cloth(T, TN, o, wind) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aux; varying vec4 vAux; uniform vec4 uWind;').replace('#include <begin_vertex>', `#include <begin_vertex>
         vAux = vec4(aux.x, aux.y * 2.0, aux.z, aux.w);
         { float ph = position.y * 21.0 + position.z * 13.0, fl = sin(ph - uWind.x * 24.0) * 0.6 + sin(ph * 1.7 + position.x * 17.0 - uWind.x * 37.0) * 0.4;
-          transformed += normal * aux.z * (fl * uWind.y * 0.013) + vec3(0.0, aux.z * uWind.z, 0.0); }`);
+          transformed += normal * aux.z * (fl * uWind.y * 0.008) + vec3(0.0, aux.z * uWind.z, 0.0); }`);
     if (o.hip) sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-        { float over = 0.06 * smoothstep(${(o.hip + 0.16).toFixed(3)}, ${o.hip.toFixed(3)}, vAux.y) * step(abs(aux.x), 0.27); vec4 pz = projectionMatrix * (mvPosition + vec4(0.0, 0.0, over, 0.0)); gl_Position.z = pz.z / pz.w * gl_Position.w; }`);
+        { float over = 0.018 * smoothstep(${(o.hip + 0.16).toFixed(3)}, ${o.hip.toFixed(3)}, vAux.y) * step(abs(aux.x), 0.27); vec4 pz = projectionMatrix * (mvPosition + vec4(0.0, 0.0, over, 0.0)); gl_Position.z = pz.z / pz.w * gl_Position.w; }`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vAux; uniform vec3 cA, cB, cC; uniform sampler2D uFab, uPrint; uniform vec4 uBox;')
       .replace('#include <map_fragment>', `
         vec3 tx0 = texture2D(map, vMapUv).rgb; vec3 cl = mix(mix(cA, cB, smoothstep(0.35, 0.65, tx0.g)), cC, smoothstep(0.35, 0.65, tx0.b));
@@ -194,7 +194,7 @@ export class Body {
     const tint = { m0: 0xf3dccb, m1: 0xffffff, f0: 0xf4dccd, f1: 0xf3dfcb }[c.skin]; skin.color.set(tint);
     const hairM = (col) => mk(col, { map: T[c.hairTex], alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.55 });
     const mats = {
-      [c.top]: fin(cloth(T[c.top], T[c.top + '_n'], top, this.wind)), pants: fin(cloth(T.pants, T.pants_n, { key: 'pants', a: c.pants, b: c.pants, c: c.pants2, bump: 1.25, rough: 0.9, fade: true, weave: '40.0' }, this.wind)),
+      [c.top]: fin(cloth(T[c.top + '_' + c.body], T[c.top + '_' + c.body + '_n'], top, this.wind)), pants: fin(cloth(T['pants_' + c.body], T['pants_' + c.body + '_n'], { key: 'pants', a: c.pants, b: c.pants, c: c.pants2, bump: 1.25, rough: 0.9, fade: true, weave: '40.0' }, this.wind)),
       head: skin, arms: skin, hands: skin, eyes: mk(0xffffff, { map: T.eyes, roughness: 0.12, envMapIntensity: 1.2 }, 0), brows: mk(c.hairC, { map: T['brow_' + c.body], alphaTest: 0.2, side: THREE.DoubleSide, roughness: 0.8 }, 0), lashes: mk(0x1a1412, { map: T.lash, alphaTest: 0.25, side: THREE.DoubleSide }, 0), shoes: shoe, [c.hair]: hairM(c.hairC), buzz: c.buzz ? buzzMat(mk(c.buzz, { roughness: 0.95, vertexColors: true })) : null,
     };
     if (!c.buzz) delete mats.buzz; if (c.hair === 'none') delete mats.none;

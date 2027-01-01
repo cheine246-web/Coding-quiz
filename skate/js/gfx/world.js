@@ -148,10 +148,12 @@ export async function buildWorld(scene, renderer, small) {
     for (const p of list) {
       const o = P.length / 3, n = p.pos.length / 3, k = SCALE[mat] || 1;
       for (const v of p.pos) P.push(v); for (const v of p.nor) N.push(v); for (const v of p.uv2) L.push(v); for (const v of p.idx) I.push(v + o);
+      // Schrift muss von außen lesbar sein: läuft u nach links, wird gespiegelt
+      let mir = 0; if (mat === 'mural' || mat === 'banner') { let d = 0; for (let i = 1; i < n; i++) { const du = p.uvn[i * 2] - p.uvn[0]; d += du * ((p.pos[i * 3] - p.pos[0]) * p.nor[2] - (p.pos[i * 3 + 2] - p.pos[2]) * p.nor[0]); } mir = d < 0 ? 1 : 0; }
       for (let i = 0; i < n; i++) {
-        const u = p.uv[i * 2], v = p.uv[i * 2 + 1]; C.push(...p.col);
-        if (mat === 'banner') uv.push((bannerX + p.uvn[i * 2] * p.lu) / 40, p.uvn[i * 2 + 1]); else uv.push(u / k, v / k);
-        if (mat === 'mural') Q.push((muralX + p.uvn[i * 2] * p.lu) / 28, p.uvn[i * 2 + 1]); else Q.push(u, v);
+        const un = mir ? 1 - p.uvn[i * 2] : p.uvn[i * 2]; const u = p.uv[i * 2], v = p.uv[i * 2 + 1]; C.push(...p.col);
+        if (mat === 'banner') uv.push((bannerX + un * p.lu) / 40, p.uvn[i * 2 + 1]); else uv.push(u / k, v / k);
+        if (mat === 'mural') Q.push((muralX + un * p.lu) / 28, p.uvn[i * 2 + 1]); else Q.push(u, v);
       }
       if (mat === 'mural') muralX += p.lu + 1; if (mat === 'banner') bannerX += 7;
     }

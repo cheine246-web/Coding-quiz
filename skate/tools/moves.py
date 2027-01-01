@@ -75,11 +75,11 @@ def clip(path, t0, t1, mode, fps=30, smooth=0):
         for k, n in CH: O[k] = O[k] @ R.T if n == 3 else qm(O[k])
     return np.concatenate([O[k] for k, _ in CH], 1)
 
+FPS = 60
 if __name__ == '__main__':
     D = sys.argv[1] + '/'; f = lambda n: D + '%03d/%s.bvh' % (int(n.split('_')[0]), n)
-    C = {'push': clip(f('134_02'), .30, 1.50, 'board', 30, 3), 'push2': clip(f('134_07'), .36, 1.45, 'board', 30, 3)}
-    for n, a, t in (('ride', '134_02', 1.95), ('ride2', '134_13', 3.6), ('crouch', '134_05', 1.80), ('load', '134_05', 2.02), ('pop', '134_05', 2.25), ('air', '134_05', 2.47), ('land', '134_05', 2.69), ('leanA', '134_15', .60), ('leanB', '134_03', 1.6), ('carve', '134_07', 1.88)): C[n] = clip(f(a), t, t, 'board')
-    C['upFront'] = clip(f('140_01'), 1.6, 5.5, 'ground'); C['upBack'] = clip(f('140_08'), 1.25, 6.0, 'ground')
-    head, blob = {'ch': CH, 'fps': 30, 'clips': {}}, b''
+    C = {n: clip(f(a), t0, t1, 'board', FPS, g) for n, a, t0, t1, g in (('push', '134_08', .10, 1.00, 6), ('push2', '134_09', .05, .95, 6), ('ollie', '134_05', 1.40, 2.68, 2), ('duck', '134_01', 1.42, 2.02, 5), ('turnA', '134_15', .26, 1.30, 4), ('coast', '134_03', .40, 2.50, 8))}
+    C['upFront'] = clip(f('140_01'), 1.6, 5.5, 'ground', FPS); C['upBack'] = clip(f('140_08'), 1.25, 6.0, 'ground', FPS)
+    head, blob = {'ch': CH, 'fps': FPS, 'clips': {}}, b''
     for k, a in C.items(): head['clips'][k] = [len(blob) // 2, len(a)]; blob += np.round(a * 8000).clip(-32767, 32767).astype('<i2').tobytes(); print(k, a.shape, 'Hüfte', a[0, :3].round(2))
     j = json.dumps(head, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4); open('../models/moves.bin', 'wb').write(struct.pack('<I', len(j)) + j + blob); print('moves.bin', len(blob) // 1024, 'KB')

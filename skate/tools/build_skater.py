@@ -1,7 +1,7 @@
 """Baut models/skater.bin und die Texturen aus den CC0-Daten von MakeHuman und der genähten Kleidung.
 
   npm pack ara3d-data@1.4.0 && tar xzf ara3d-data-1.4.0.tgz && export MH_ASSETS=package/assets
-  for t in pants tee jacket; do python3 wear.py $t bind.json W; python3 bake.py $t bind.json W; done      (je ~1 min)
+  for x in m f; do for t in pants tee jacket; do python3 wear.py $t bind.json W/$x $x; python3 bake.py $t bind.json W/$x $x; done; done      (je ~1 min)
   python3 build_skater.py W          (braucht numpy, scipy, scikit-image, pillow, bpy)
 Alle Teile liegen in der Bindehaltung aus bind.json (Fahrhaltung), nicht in der Ruhepose.
 """
@@ -125,46 +125,49 @@ def build(mix, female, bind, wear):
         m, a, P, refs, w = b.proxy('proxies/' + name + '.pack'); T, U = tris(a['faceSizes'], a['faceVerts'], a['faceUVs']); return lift(P), T, a['uvs'].reshape(-1, 2), U, (W[refs] * w[:, :, None]).sum(1).clip(0)
     F = b.a['faceVerts'].reshape(-1, 4); FU = b.a['faceUVs'].reshape(-1, 4); BT = np.concatenate([F[:, [0, 1, 2]], F[:, [0, 2, 3]]]); BU = np.concatenate([FU[:, [0, 1, 2]], FU[:, [0, 2, 3]]]); k = (BT < 13380).all(1); BT, BU = BT[k], BU[k]; buv = b.a['uvs'].reshape(-1, 2)
     pose = lambda P, w: skin(P, w / np.maximum(w.sum(1, keepdims=True), 1e-9), M); PB = pose(B[:13380], W[:13380])
-    # ---- Kleidung: am Männerkörper genäht, für den Frauenkörper mit der Hautverschiebung angepasst ----
+    # ---- Kleidung: für jeden Körper eigens genäht; Saum bekommt eine umgeschlagene Kante ----
     for part in ('pants', 'jacket', 'tee'):
-        d = np.load(wear + '/' + part + '.npz'); V, T, uv, U, w, rest = d['V'].copy(), d['F'], d['uv'], d['UT'], d['W'], d['rest']; uv, U = np.unique(np.round(uv, 6), axis=0, return_inverse=True); U = U.reshape(-1, 3)
-        if female: q, i = cKDTree(MALE_POSED).query(V, k=24); k = 1 / (q + .03) ** 2; k /= k.sum(1, keepdims=True); V = V + ((PB - MALE_POSED)[i] * k[..., None]).sum(1)
-        # Schnitt: Hose etwas enger, Shirt und Hoodie am Saum kürzer
-        pb = PB; q, i = cKDTree(pb).query(V, k=12); k = 1 / (q + .01) ** 2; k /= k.sum(1, keepdims=True); base = (pb[i] * k[..., None]).sum(1); ss = lambda a, b_, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b_ - a), 0, 1))
-        if part == 'pants': g_ = .44 * ss(J['thighL'][1] + .02, J['thighL'][1] - .25, rest[:, 1]); off = V - base; V = V - off * g_[:, None]
-        else:
-            lo = rest[d['hood'] == 0][:, 1].min(); g_ = (1 - ss(lo, J['chest'][1] - .02, rest[:, 1])) * (d['hood'] == 0) * (w[:, [I[x] for x in ('uarmL', 'uarmR', 'farmL', 'farmR')]].sum(1) < .3); up = M['pelvis'][:3, :3] @ np.array([0, 1., 0]) if isinstance(M, dict) else np.array([0, 1., 0]); V = V + up * (g_ * (.085 if part == 'tee' else .05))[:, None]; V = V - (V - base) * (.10 * g_)[:, None]
-            # Der Saum hängt am Becken und folgt den Beinen nur halb
-            for x in SIDES: m_ = w[:, I['thigh' + x]] * .6; w = w.copy(); w[:, I['thigh' + x]] -= m_; w[:, I['pelvis']] += m_
-            # Saum glätten: Randpunkte nur entlang des Randes, der Rest nach allen Nachbarn
-            E = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1); E, cnt = np.unique(E, axis=0, return_counts=True); rand = np.zeros(len(V), bool); rand[E[cnt == 1]] = True
-            hem = (1 - ss(lo + .02, lo + .24, rest[:, 1])) * (d['hood'] == 0)
-            for it in range(26):
-                A, C = np.zeros_like(V), np.zeros(len(V))
-                for x, y in ((0, 1), (1, 0)):
-                    m_ = (cnt == 1) | ~rand[E[:, x]]; np.add.at(A, E[m_, x], V[E[m_, y]]); np.add.at(C, E[m_, x], 1)
-                amt = np.where(C > 0, .5 * hem + (.35 * (d['hood'] == 0) if it < 3 else 0), 0).clip(0, .6); V = V + (A / np.maximum(C, 1)[:, None] - V) * amt[:, None]
-            # Saumbereich ruhig halten: statt der Zipfel aus der Stoffsimulation der glatte Schnitt mit glatten Gewichten, über die Hose geschoben
-            y, arm = rest[:, 1], w[:, [I[x] for x in ('uarmL', 'uarmR', 'farmL', 'farmR')]].sum(1) < .3; a_ = (1 - ss(lo + .16, lo + .42, y)) * (d['hood'] == 0) * arm
-            th = .30 * (1 - ss(lo, lo + .20, y)); sl = ss(-.10, .10, rest[:, 2] * np.sign(J['thighL'][2])); sp = ss(J['pelvis'][1] - .02, J['pelvis'][1] + .22, y); n_ = np.zeros_like(w); n_[:, I['thighL']] = th * sl; n_[:, I['thighR']] = th * (1 - sl); n_[:, I['pelvis']] = (1 - th) * (1 - sp); n_[:, I['spine1']] = (1 - th) * sp
-            w = w / np.maximum(w.sum(1, keepdims=True), 1e-9); w = w + (n_ - w) * a_[:, None]; cx = np.array([rest[a_ > .5][:, 0].mean(), 0, 0]); hs = np.arange(lo + .12, lo + .46, .03); ba = [np.ptp(rest[(abs(y - h) < .025) & arm & (d['hood'] == 0)], 0) for h in hs]
-            sz, sx = (np.interp(y, hs, [min(1, g_ / b_[c_]) for b_ in ba]) for c_, g_ in ((2, .455 if part == 'tee' else .475), (0, .30 if part == 'tee' else .33))); R_ = (rest - cx) * np.stack([1 + (sx - 1) * a_ ** .4, np.ones_like(y), 1 + (sz - 1) * a_ ** .4], 1) + cx; R_[:, 1] = y + a_ * ((.045 if female else .07) if part == 'tee' else .06)
-            G = pose(R_, w); pv, pn = PANTS; tree = cKDTree(pv); ax = M[I['pelvis']][:3, :3] @ np.array([0, 1., 0]); cp = M[I['pelvis']][:3, 3]
-            ra = lambda P: (lambda o: o / np.maximum(np.linalg.norm(o, axis=1, keepdims=True), 1e-6))((P - cp) - ((P - cp) @ ax)[:, None] * ax); ok = (pn * ra(pv)).sum(1) > .35; pv, pn = pv[ok], pn[ok]; tree = cKDTree(pv)
-            tot = np.zeros(len(G))
-            for it in range(8):
-                q, i = tree.query(G, k=10); rd = ra(G); dist = ((G[:, None] - pv[i]) * rd[:, None]).sum(2); dist = np.sort(dist, 1)[:, 2]; push = np.minimum(np.clip(.008 - dist, 0, .012) * (a_ > 0) * (q[:, 0] < .07), .022 - tot); tot += push; G = G + rd * push[:, None]
-                A, C = np.zeros_like(G), np.zeros(len(G))
-                for x, y_ in ((0, 1), (1, 0)): m_ = (cnt == 1) | ~rand[E[:, x]]; np.add.at(A, E[m_, x], G[E[m_, y_]]); np.add.at(C, E[m_, x], 1)
-                G = G + (A / np.maximum(C, 1)[:, None] - G) * (.5 * (a_ > 0))[:, None]
-            V = V + (G - V) * (a_ ** .6)[:, None]
-        if part == 'pants': keep = rest[T][:, :, 1].min(1) < J['thighL'][1] + .02; T, U = T[keep], U[keep]
+        d = np.load(wear + ('/f/' if female else '/m/') + part + '.npz'); V, T, uv, U, w, rest, hoodv, loose = d['V'].copy(), d['F'], d['uv'], d['UT'], d['W'], d['rest'], d['hood'], d['loose']; uv, U = np.unique(np.round(uv, 6), axis=0, return_inverse=True); U = U.reshape(-1, 3)
         if part == 'pants': PANTS = (V, vnormals(V, T))
-        aux = np.stack([rest[:, 2], rest[:, 1] / 2, d['loose'] * (1 - .8 * d['hood']), (rest[:, 0] < J['chest'][0]) & (d['hood'] == 0)], 1); out.add(part, V, T, uv, U, w, {'aux': np.round(aux.clip(-1, 1) * 32767).astype('<i2')})
+        else:                                                                # Schoß liegt immer über der Hose
+            E = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1); E = np.unique(E, axis=0); low_ = (rest[:, 1] < J['thighL'][1] + .10) & (hoodv == 0) & (w[:, [I[x] for x in ('uarmL', 'uarmR', 'farmL', 'farmR')]].sum(1) < .2); pv, pn = PANTS; tree = cKDTree(pv); mv = np.zeros_like(V)
+            for it in range(5):
+                q, i = tree.query(V + mv, k=6); dist = np.median(np.einsum('vkj,vkj->vk', (V + mv)[:, None] - pv[i], pn[i]), 1); nr = pn[i].mean(1) * [1, 0, 1]; nr /= np.linalg.norm(nr, axis=1, keepdims=True) + 1e-9
+                mv += nr * (np.clip(.009 - dist, 0, .012) * low_)[:, None]; a_, c_ = np.zeros_like(mv), np.zeros(len(V))
+                for x, y in ((0, 1), (1, 0)): np.add.at(a_, E[:, x], mv[E[:, y]]); np.add.at(c_, E[:, x], 1)
+                mv = np.where(low_[:, None], mv + (a_ / c_[:, None] - mv) * .4, mv * .5)
+            V = V + mv
+        # umgeschlagene Kante: je Öffnung nach innen und zurück in den Stoff hinein
+        own = {}
+        for f, t in enumerate(T):
+            for k in range(3): own.setdefault(tuple(sorted((t[k], t[(k + 1) % 3]))), []).append((f, k))
+        rb = [q[0] for q in own.values() if len(q) == 1]; nb = {}
+        for f, k in rb: a, b_ = T[f][k], T[f][(k + 1) % 3]; nb.setdefault(a, set()).add(b_); nb.setdefault(b_, set()).add(a)
+        ins, up_ = {}, {}; left = set(nb); cm = V.mean(0)
+        while left:
+            st = [left.pop()]; loop = []
+            while st:
+                v = st.pop(); loop.append(v)
+                for o in nb[v]:
+                    if o in left: left.discard(o); st.append(o)
+            P = V[loop]; c_ = P.mean(0); ax = np.linalg.svd(P - c_)[2][2]; d_ = cKDTree(V).query(c_, k=400)[1]; ax = ax * np.sign(((V[d_] - c_) @ ax).mean())
+            for v in loop: r_ = c_ - V[v]; r_ -= (r_ @ ax) * ax; ins[v] = r_ / np.linalg.norm(r_); up_[v] = ax
+        rim, nT, nU, add = {}, [], [], []; n0 = len(V)
+        for f, k in rb:
+            a, b_ = T[f][k], T[f][(k + 1) % 3]; ua, ub = U[f][k], U[f][(k + 1) % 3]
+            for v in (a, b_):
+                if v not in rim: rim[v] = n0 + len(add); add += [(v, .0045, .0012), (v, .0085, .022)]
+            p, r_ = rim[a], rim[b_]; nT += [[b_, a, p], [b_, p, r_], [r_, p, p + 1], [r_, p + 1, r_ + 1]]; nU += [[ub, ua, ua], [ub, ua, ub], [ub, ua, ua], [ub, ua, ub]]
+        ix = np.array([x[0] for x in add]); vt = cKDTree(V)
+        def rimp(v, i_, h_):                                                 # folgt innen der Stoffbahn, damit nichts durchsticht
+            if h_ < .01: return V[v] + ins[v] * i_ + up_[v] * h_
+            q, i = vt.query(V[v] + up_[v] * h_, k=6); k_ = 1 / (q + .004) ** 2; s_ = (V[i] * k_[:, None]).sum(0) / k_.sum(); return s_ + ins[v] * (i_ + max(0, np.max((V[i] - s_) @ ins[v])))
+        V = np.concatenate([V, np.array([rimp(*x) for x in add])]); w, rest, hoodv, loose = (np.concatenate([x, x[ix]]) for x in (w, rest, hoodv, loose)); T = np.concatenate([T, nT]); U = np.concatenate([U, nU])
+        aux = np.stack([rest[:, 2], rest[:, 1] / 2, loose * (1 - .8 * (hoodv > 0)), (rest[:, 0] < J['chest'][0]) & (hoodv == 0)], 1); out.add(part, V, T, uv, U, w, {'aux': np.round(aux.clip(-1, 1) * 32767).astype('<i2')})
     if not female: MALE_POSED = PB
     # ---- Haut: Kopf mit Hals, Unterarme, Hände ----
     c = B[BT].mean(1); w = W[BT].mean(1); g = lambda *n: sum(w[:, I[x]] for x in n); hands = g('handL', 'handR') > .5; farm = (g('farmL', 'farmR') > .45) & ~hands; ua = np.zeros(len(BT), bool)
-    for s in SIDES: a, e = J['uarm' + s], J['farm' + s]; t = (c - a) @ (e - a) / ((e - a) @ (e - a)); ua |= (g('uarm' + s) > .5) & (t > .42)
+    for s in SIDES: a, e = J['uarm' + s], J['farm' + s]; t = (c - a) @ (e - a) / ((e - a) @ (e - a)); ua |= (g('uarm' + s) > .5) & (t > .60)
     near = np.linalg.norm((c - J['neck']) * [1, 1, .8], axis=1) < .135; head = (g('head', 'neck') > .3) | (near & (c[:, 1] > J['neck'][1] - .10) & (g('uarmL', 'uarmR') < .2)); PA = pose(B, W)
     out.add('head', PA, BT[head], buv, BU[head], W); out.add('arms', PA, BT[(farm | ua) & ~head], buv, BU[(farm | ua) & ~head], W); out.add('hands', PA, BT[hands], buv, BU[hands], W)
     # ---- kurz geschorenes Haar: Kopfhaut oberhalb des Haaransatzes, minimal nach außen gesetzt; Farbe R = Dichte ----
@@ -219,6 +222,8 @@ if __name__ == '__main__':
     j = json.dumps(head, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4); open(OUT + 'skater.bin', 'wb').write(struct.pack('<I', len(j)) + j + blob); print('skater.bin', len(blob) // 1024, 'KB')
     tex = lambda f, m='RGB': Image.open(A + 'textures/' + f).convert(m)
     def save(im, name, size, q=84): im.resize((size, size), Image.LANCZOS).save(OUT + name, quality=q, method=6)
-    for n in ('jacket', 'tee', 'pants'): Image.open(wear + '/' + n + '.png').save(OUT + n + '.webp', quality=88, method=6); Image.open(wear + '/' + n + '_n.png').save(OUT + n + '_n.webp', quality=88, method=6)
+    for x in 'mf':
+        for n in ('jacket', 'tee', 'pants'):
+            for e in ('', '_n'): Image.open('%s/%s/%s%s.png' % (wear, x, n, e)).save('%s%s_%s%s.webp' % (OUT, n, x, e), quality=86, method=6)
     for f, n in (('skin_young_caucasian_male', 'skin_m0'), ('skin_young_african_male', 'skin_m1'), ('skin_young_caucasian_female', 'skin_f0'), ('skin_young_asian_female', 'skin_f1')): save(tex(f + '.jpg'), n + '.webp', 2048, 80)
     for f, n, z in (('hair_long01', 'hair_long', 1024), ('hair_ponytail01', 'hair_tail', 1024), ('eyes_brown', 'eyes', 256), ('eyebrows_eyebrow001', 'brow_m', 256), ('eyebrows_eyebrow012', 'brow_f', 256), ('eyelashes_eyelashes01', 'lash', 256)): save(tex(f + '.png', 'RGBA'), n + '.webp', z, 82)

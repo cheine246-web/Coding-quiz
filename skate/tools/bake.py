@@ -9,7 +9,7 @@ import numpy as np
 import bpy, bmesh
 from PIL import Image
 from scipy.ndimage import gaussian_filter, distance_transform_edt
-from wear import I, log, mesh_obj, nearest, ramp, read, setup, boots_posed, hood, boundary
+from wear import I, log, mesh_obj, nearest, ramp, read, setup, boots_posed, hood, boundary, clean_hems, TEE_HEM, HOOD_HEM, SLEEVE
 from build_skater import BONES, SIDES, smooth, unskin, skin, vnormals
 
 SIZE = 1024
@@ -76,17 +76,17 @@ def sleeves(X, w, J):
 
 def pattern_tee(X, w, J, isHood, texel, facing):
     x, y, z = X[..., 0], X[..., 1], X[..., 2]; m = Mask(X, texel); arm = sum(w[..., I[n + q]] for q in SIDES for n in ('uarm', 'farm', 'hand')); ar = (arm > .5) * 1.; body = 1 - ar
-    A, wr, ang = sleeves(X, w, J); hipY = J['thighL'][1]; up = np.linalg.norm(J['farmL'] - J['uarmL']) * .80
+    A, wr, ang = sleeves(X, w, J); hipY = J['thighL'][1]; up = np.linalg.norm(J['farmL'] - J['uarmL']) * SLEEVE
     m.seam(A - .012, ar); m.seam(up - .024 - A, ar); m.B = np.maximum(m.B, step(A - .012, m.s) * ar)
-    m.seam(y - (hipY - .115 + .026), body); ne = np.linalg.norm((X - (J['neck'] + [.012, .004, 0])) * [1, 1.25, 1], axis=-1) - .098; col = step(-ne, m.s) * body; m.B = np.maximum(m.B, col); m.seam(ne, body); m.rib(np.arctan2(z, x) * .075, col, .0045)
+    m.seam(y - (hipY + TEE_HEM + .022), body); ne = np.linalg.norm((X - (J['neck'] + [.012, .004, 0])) * [1, 1.25, 1], axis=-1) - .098; col = step(-ne, m.s) * body; m.B = np.maximum(m.B, col); m.seam(ne, body); m.rib(np.arctan2(z, x) * .075, col, .0045)
     return m.out()
 
 def pattern_jacket(X, w, J, isHood, texel, facing):
     x, y, z = X[..., 0], X[..., 1], X[..., 2]; az = np.abs(z); m = Mask(X, texel); arm = sum(w[..., I[n + q]] for q in SIDES for n in ('uarm', 'farm', 'hand')); ar = (arm > .5) & ~isHood; body = (arm <= .5) & ~isHood; fr = (body & (facing > .05)) * 1.
     A, wr, ang = sleeves(X, w, J); hipY, neckY = J['thighL'][1], J['neck'][1]; ar = ar * 1.; bo = body * 1.
-    m.seam(A - .020, ar); cuff = step(.062 - wr, m.s) * ar; m.seam(wr - .062, ar); m.rib(ang * .045, cuff); hem = step(hipY - .030 - y, m.s) * bo; m.seam(y - (hipY - .030), bo); m.rib(np.arctan2(z, x) * .17, hem)
+    m.seam(A - .020, ar); cuff = step(.062 - wr, m.s) * ar; m.seam(wr - .062, ar); m.rib(ang * .045, cuff); hb = hipY + HOOD_HEM + .062; hem = step(hb - y, m.s) * bo; m.seam(y - hb, bo); m.rib(np.arctan2(z, x) * .17, hem)
     m.B = np.maximum(m.B, np.maximum(cuff, hem))
-    v = y - (hipY + .075); d = np.maximum(np.maximum(az - .125, np.abs(v) - .085), (az * .80 + v * .60) - .118); m.flap(d, fr, .0032)          # Kängurutasche
+    v = y - (hipY + .125); d = np.maximum(np.maximum(az - .125, np.abs(v) - .085), (az * .80 + v * .60) - .118); m.flap(d, fr, .0032)          # Kängurutasche
     hd = isHood * 1.; m.B = np.maximum(m.B, hd * 0); m.seam(az - .002, hd * (x < J['neck'][0] - .05)); m.seam(np.linalg.norm(X - J['neck'], axis=-1) - .125, hd * 0)
     for q in (-1, 1):                                                       # Kordeln
         k = z * q - .034 - .006 * np.sin((y - neckY) * 30); on = fr * (y < neckY - .035) * (y > neckY - .185); m.C = np.maximum(m.C, line(k, .0032, m.s) * on); m.H = m.H + .003 * np.clip(1 - (k / .0038) ** 2, 0, 1) * on; m.shade = m.shade * (1 - .35 * np.exp(-((np.abs(k) - .006) / .003) ** 2) * on)
@@ -110,21 +110,21 @@ def pattern_pants(X, w, J, isHood, texel, facing):
 
 # ---------------------------------------------------------------- Zusammenbau
 if __name__ == '__main__':
-    what, bind, out = sys.argv[1:4]; bpy.ops.wm.read_factory_settings(use_empty=True)
-    ctx = setup(json.load(open(bind))); B, BF, W, J, M, P, N = ctx
+    what, bind, out = sys.argv[1:4]; sex = sys.argv[4] if len(sys.argv) > 4 else 'm'; bpy.ops.wm.read_factory_settings(use_empty=True)
+    ctx = setup(json.load(open(bind)), sex); B, BF, W, J, M, P, N = ctx
     sim = lambda n: (lambda d: (d['V'], d['F']))(np.load('%s/%s_sim.npz' % (out, n)))
     V, F = sim(what); V = smooth(V, F, len(V), 2, .4) ; parts = [(V, F, dict(jacket=7600, tee=5200, pants=6400)[what])]
     if what == 'jacket': hv, hf, hw = hood(ctx, .006); parts.append((skin(hv, hw, M), hf, 1700))
     his = []; LV = []; LF = []; hoodflag = []; n = 0
     for k, (v, f, t) in enumerate(parts):
         h = mesh_obj('hi%d' % k, v, f); h.data.polygons.foreach_set('use_smooth', [True] * len(f)); h.modifiers.new('s', 'SUBSURF').render_levels = 1; his.append(h)
-        a, b = low('lo%d' % k, v, f, t); LV.append(a); LF.append(b + n); hoodflag.append(np.full(len(a), k)); n += len(a)
+        a, b = low('lo%d' % k, v, f, t); a = clean_hems(a, b, reach=3) if k == 0 else a; LV.append(a); LF.append(b + n); hoodflag.append(np.full(len(a), k)); n += len(a)
     LV, LF, hoodflag = np.concatenate(LV), np.concatenate(LF), np.concatenate(hoodflag); log('vereinfacht', len(LV), len(LF))
     # Gewichte: vom Körper übernommen, am Stoff geglättet
     src = W.copy()
     if what != 'pants':
         # Schoß hängt am Becken und legt sich über die Oberschenkel, wenn die Knie hochkommen; Hände und Kopf zählen nicht
-        for s in SIDES: src[:, I['pelvis']] += .30 * src[:, I['thigh' + s]]; src[:, I['thigh' + s]] *= .70; src[:, I['farm' + s]] += src[:, I['hand' + s]]; src[:, I['hand' + s]] = 0
+        for s in SIDES: src[:, I['pelvis']] += .55 * src[:, I['thigh' + s]]; src[:, I['thigh' + s]] *= .45; src[:, I['farm' + s]] += src[:, I['hand' + s]]; src[:, I['hand' + s]] = 0
         src[:, I['neck']] += src[:, I['head']]; src[:, I['head']] = 0
     else:
         for s in SIDES: src[:, I['shin' + s]] += src[:, I['foot' + s]]; src[:, I['foot' + s]] = 0
